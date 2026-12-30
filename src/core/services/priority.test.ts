@@ -74,3 +74,20 @@ describe('buildTasks', () => {
     expect([a.item.title, b.item.title]).toEqual(['soon', 'later']);
   });
 });
+
+describe('the scenarios in the 2.0 brief', () => {
+  const due = (days: number | null) => (days === null ? null : addDays(now.today, days));
+  const made: [string, Size, number | null][] = [
+    ['Science project', 'L', 1], ['English reading', 'S', 1], ['History project', 'L', 21], ['Maths homework', 'M', -1], ['Personal reminder', 'S', null],
+  ];
+  const tasks = buildTasks(made.map(([title, size, days]) => item({ title, size, end: due(days) })), types, now).sort(compareTasks('smart'));
+  const find = (title: string) => tasks.find((t) => t.item.title === title)!;
+  const labels = (title: string) => find(title).reasons.map((r) => r.text);
+
+  it('a large project due tomorrow is urgent', () => { expect(find('Science project').level).toBe('high'); expect(labels('Science project')).toEqual(['Due tomorrow', 'Large workload']); });
+  it('a small reading due tomorrow counts for less', () => { expect(find('English reading').score).toBeLessThan(find('Science project').score); expect(labels('English reading')).not.toContain('Large workload'); });
+  it('a large project three weeks away waits', () => expect([find('History project').bucket, find('History project').level]).toEqual(['later', 'low']));
+  it('something overdue says so and is listed as overdue', () => expect([find('Maths homework').bucket, labels('Maths homework')[0]]).toEqual(['overdue', 'Overdue by 1 day']));
+  it('something without a date is unscheduled, not urgent', () => expect([find('Personal reminder').bucket, find('Personal reminder').level, find('Personal reminder').daysLeft]).toEqual(['nodate', 'low', null]));
+  it('puts late work first, then what is urgent', () => expect(tasks.map((t) => t.item.title)).toEqual(['Maths homework', 'Science project', 'English reading', 'History project', 'Personal reminder']));
+});

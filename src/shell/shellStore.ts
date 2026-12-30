@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { APP_IDS, prefs, type AppId } from '@/core/preferences';
+import { nearestOccurrence } from '@/core/services/recurrence';
+import { useNow } from '@/core/state/now';
 import { setSession, useSession } from '@/core/state/session';
+import { get } from '@/core/store';
 import type { ID, ISODate, Item } from '@/core/types';
 
 export type Overlay = 'search' | 'launcher' | 'capture' | 'examline' | 'shortcuts' | null;
@@ -20,6 +23,8 @@ interface ShellState {
   overlay: Overlay;
   editor: EditorTarget | null;
   preview: ID | null;
+  /** An item the calendar should open as soon as it is showing that date. */
+  spotlight: { id: ID; date: ISODate } | null;
 }
 
 const ENTERED = 'studyhub.entered';
@@ -43,7 +48,7 @@ const boot = (): Pick<ShellState, 'stage' | 'panes' | 'target' | 'unlocked'> => 
 };
 
 export const useShell = create<ShellState>()(() => ({
-  ...boot(), askPin: false, entering: false, focused: 0, split: 0.5, overlay: null, editor: null, preview: null,
+  ...boot(), askPin: false, entering: false, focused: 0, split: 0.5, overlay: null, editor: null, preview: null, spotlight: null,
 }));
 const set = useShell.setState;
 
@@ -109,6 +114,15 @@ window.addEventListener('popstate', () => {
 export const openNote = (noteId: ID, beside = false) => { setSession('notes', { noteId, pane: 'note' }); openApp('notes', beside); };
 export const openTask = (key: string) => { setSession('todo', { selected: key }); openApp('todo'); };
 export const showOnCalendar = (date: ISODate | null) => { if (date) setSession('calendar', { date }); openApp('calendar'); };
+/** Goes to an item's day and opens it. A repeating item goes to its next occurrence unless one is named. */
+export const showItem = (id: ID, on?: ISODate) => {
+  const item = get('items', id);
+  if (!item) return;
+  const date = on ?? nearestOccurrence(item, useNow.getState().today)?.date ?? null;
+  if (!date) return editItem({ id });
+  showOnCalendar(date);
+  if (useShell.getState().unlocked) set({ spotlight: { id, date } });
+};
 export const openResource = (id: ID) => set({ preview: id });
 export const openArchive = (scope: string) => { setSession('archive', { scope }); openApp('archive'); };
 export const openSettings = (section: string) => { setSession('settings', { section }); openApp('settings'); };

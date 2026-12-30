@@ -1,4 +1,4 @@
-import { CalendarDays, CheckSquare, Copy, ExternalLink, Link2, MapPin, NotebookPen, Paperclip, Pencil, Repeat, Timer, Trash2 } from 'lucide-react';
+import { CalendarDays, CheckSquare, Copy, DoorOpen, ExternalLink, Link2, MapPin, NotebookPen, Paperclip, Pencil, Repeat, Timer, Trash2 } from 'lucide-react';
 import { addDays, diffDays, fmt, fmtTime } from '@/core/dates';
 import { usePrefs } from '@/core/preferences';
 import { openExternal } from '@/core/services/files';
@@ -75,9 +75,10 @@ export function ItemDetails({ id, occurrence, from, onClose }: { id: ID; occurre
       </header>
       <ul className="facts">
         <li><CalendarDays size={16} aria-hidden /><span>{whenText(item, occurrence, mode, task)}</span></li>
+        {item.location && <li><MapPin size={16} aria-hidden /><span><span className="sr-only">Location: </span>{item.location}</span></li>}
         {item.repeat && <li><Repeat size={16} aria-hidden /><span>{describeRepeat(item.repeat)}{item.repeat.until ? ` until ${fmt(item.repeat.until, { month: 'short', day: 'numeric' })}` : ''}</span></li>}
         {task && item.size && <li><span className="fact-icon"><SizeGlyph size={item.size} /></span><span>{SIZE_LABEL[item.size]} task</span></li>}
-        {subject?.room && <li><MapPin size={16} aria-hidden /><span>{subject.room}{subject.teacher ? ` · ${subject.teacher}` : ''}</span></li>}
+        {subject && (subject.room || subject.teacher) && <li><DoorOpen size={16} aria-hidden /><span>{subject.name}: {[subject.room, subject.teacher].filter(Boolean).join(', ')}</span></li>}
       </ul>
       {task && !done && from === 'todo' && <RankBreakdown item={item} due={due} start={start} />}
       {item.description && <p className="prose">{item.description}</p>}
@@ -109,8 +110,7 @@ export function ItemDetails({ id, occurrence, from, onClose }: { id: ID; occurre
           { label: 'Attach a file…', icon: Paperclip, onSelect: async () => { const r = await pickRecord('resources', item.resourceIds); if (r) void update('items', id, { resourceIds: [...item.resourceIds, r] }); } },
           { label: 'Duplicate', icon: Copy, onSelect: () => {
             const { id: _i, createdAt: _c, updatedAt: _u, deletedAt: _d, rev: _r, sample: _s, ...rest } = item;
-            void commit([{ op: 'put', table: 'items', value: build('items', { ...rest, title: `${item.title} (copy)`, completedAt: null, done: {}, skips: [], start, end: due }) }]);
-            toast('Duplicated');
+            void commit([{ op: 'put', table: 'items', value: build('items', { ...rest, title: `${item.title} (copy)`, completedAt: null, done: {}, skips: [], start, end: due }) }]).then(() => toast('Duplicated'), () => {});
           } },
           'separator',
           { label: 'Delete', icon: Trash2, danger: true, onSelect: async () => { if (await deleteItem(item, item.repeat ? occurrence : null)) onClose?.(); } },

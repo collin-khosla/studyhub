@@ -18,10 +18,13 @@
 .load-col.today > span { background: var(--mark); color: var(--on-mark); } .load-col.today b { color: inherit; }
 .load-col.late > span { color: var(--alert); font-weight: 640; }
 .load-stack { height: 104px; background: var(--well); border-radius: var(--r-md); display: flex; flex-direction: column-reverse; gap: 2px; padding: 4px; overflow: hidden; }
+.load-more { font-weight: 640; line-height: 1.1; padding: 1px 0; flex: none; }
 .load-col.late .load-stack { background: var(--alert-soft); }
-.load-block { background: color-mix(in oklab, var(--c) 20%, var(--sheet)); color: var(--c-ink); border-radius: 6px; width: 100%; min-height: 7px; flex-shrink: 1; box-shadow: inset 3px 0 0 var(--c-solid); overflow: hidden; display: flex; padding: 3px 6px 0 9px; line-height: 1.25; font-weight: 580; text-align: left; transition: background var(--dur-1); }
+.load-block { background: color-mix(in oklab, var(--c) 20%, var(--sheet)); color: var(--c-ink); border-radius: 6px; width: 100%; min-height: 7px; flex-shrink: 1; box-shadow: inset 3px 0 0 var(--c-solid); overflow: hidden; display: flex; align-items: center; padding: 0 6px 0 9px; line-height: 1.25; font-weight: 580; text-align: left; transition: background var(--dur-1); }
 .load-block span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .load-block.M span { display: block; white-space: nowrap; text-overflow: ellipsis; } .load-block.S { background: var(--c-line); box-shadow: none; border-radius: 4px; }
+/* Too short for a line of text: a plain bar says more than a sliver of letters. The name is in the tooltip and read aloud. */
+.load-block { container-type: size; } @container (max-height: 13px) { .load-stack .load-block span { display: none; } }
 .load-block:hover { background: color-mix(in oklab, var(--c) 34%, var(--sheet)); } .load-block.on { box-shadow: inset 0 0 0 2px var(--c-solid); }
 
 .task-group { margin-top: 20px; }
@@ -54,5 +57,6 @@
 @container app (max-width: 860px) { .todo .app-head { flex-wrap: wrap; } .todo-title { width: 100%; } .todo .app-head .search { flex: 1; width: auto; } }
 @container app (max-width: 620px) {
   .sort-label, .task-size { display: none; } .level { width: auto; padding: 3px 8px; } .level.low, .level.medium { display: none; }
-  .task-due { min-width: 0; } .todo-scroll { padding-inline: 12px; } .load-stack { height: 62px; } .load { gap: 4px; } .load-col > span { padding: 1px 3px; } .load-col.late > span { font-size: 0.625rem; } .load-col b { display: block; } .load-block span { display: none; }
+  .task-due { min-width: 0; } .todo-scroll { padding-inline: 12px; } .load-stack { height: 62px; } .load { gap: 4px; } .load-col > span { padding: 1px 3px; } .load-col.late > span { font-size: 0.625rem; } .load-col b { display: block; } .load .load-block span { display: none; }
 }
+.task-group .more { margin: 8px 0 0 34px; }

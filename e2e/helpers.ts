@@ -36,6 +36,12 @@ export const choose = async (page: Page, select: Locator, option: string) => {
   await select.click();
   await page.getByRole('option', { name: option, exact: true }).click();
 };
+/** Waits until the service worker has stored the app. The first load isn't controlled by it yet, so this loads once more. */
+export const cached = async (page: Page) => {
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+};
 /** Waits until every write has reached IndexedDB. */
 export const settle = (page: Page) => page.waitForTimeout(350);
 

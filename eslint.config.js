@@ -22,5 +22,6 @@ export default tseslint.config(
     },
   },
   { files: ['src/core/storage/**'], rules: { 'no-restricted-imports': 'off' } },
+  { files: ['public/*.js'], languageOptions: { globals: globals.serviceworker } },
   { files: ['scripts/**', 'e2e/**', '*.config.*'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
 );

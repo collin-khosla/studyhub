@@ -1,4 +1,4 @@
-import { ArrowRight, Flag, Pause, Play } from 'lucide-react';
+import { ArrowRight, Flag, MapPin, Pause, Play } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { addDays, dayOfMonth, fmt, fmtAgo, fmtRelative, fmtTime, range, startOfWeek, toMinutes } from '@/core/dates';
 import { usePrefs, type WidgetId } from '@/core/preferences';
@@ -7,11 +7,11 @@ import { expand, type Occurrence } from '@/core/services/recurrence';
 import { fmtMinutes, minutesIn, recentActivity, weekProgress } from '@/core/services/stats';
 import { clock, pause, PHASE_LABEL, remaining, start, useTimer } from '@/core/state/focusTimer';
 import { useNow } from '@/core/state/now';
-import { useData, useItems, useNotes, useResources, useSessions } from '@/core/store';
+import { useData, useItems, useNotes, useResources, useSessions, useSubjectMap } from '@/core/store';
 import { toggleDone } from '@/features/itemActions';
 import { layoutRow } from '@/apps/calendar/layout';
 import { useColor } from '@/apps/calendar/model';
-import { openApp, openNote, openResource, openTask, showOnCalendar } from '@/shell/shellStore';
+import { openApp, openNote, openResource, openTask, showItem } from '@/shell/shellStore';
 import { useTicking } from '@/shell/TopBar';
 import { Checkbox, cx, Digits, Dot, IconButton, tone } from '@/ui';
 
@@ -119,11 +119,12 @@ function Fortnight({ d }: { d: HomeData }) {
 function Next({ d }: { d: HomeData }) {
   const color = useColor();
   const mode = usePrefs((p) => p.calendar.timeFormat);
-  const subjects = useData((s) => s.subjects);
+  const subjects = useSubjectMap();
   const [first, second] = d.events;
+  const place = first?.item.location || subjects[first?.item.subjectId ?? '']?.room;
   return (
     <Card id="next">
-      {first ? <><button type="button" className="w-event tone" style={tone(color(first.item))} onClick={() => showOnCalendar(first.start)}><strong>{first.item.title}</strong><span>{eventWhen(first, d.now, mode)}{subjects[first.item.subjectId ?? '']?.room ? `, ${subjects[first.item.subjectId!].room}` : ''}</span></button>
+      {first ? <><button type="button" className="w-event tone" style={tone(color(first.item))} onClick={() => showItem(first.item.id, first.date)}><strong>{first.item.title}</strong><span>{eventWhen(first, d.now, mode)}</span>{place && <span className="w-place"><MapPin size={13} aria-hidden /><span className="truncate">{place}</span></span>}</button>
         {second && <p className="w-note">Then {second.item.title}, {eventWhen(second, d.now, mode).replace(/^(Today|Tomorrow|In)/, (m) => m.toLowerCase())}</p>}</> : <p className="w-empty">No events in the next two weeks.</p>}
     </Card>
   );
@@ -152,7 +153,7 @@ function Recent() {
 }
 function Notes() {
   const notes = useNotes();
-  const subjects = useData((s) => s.subjects);
+  const subjects = useSubjectMap();
   const list = [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt).slice(0, 4);
   return <Card id="notes">{list.length ? <ul className="w-list">{list.map((n) => <li key={n.id}><button type="button" onClick={() => openNote(n.id)}><Dot color={subjects[n.subjectId ?? '']?.color} /><span className="truncate">{n.title || 'Untitled note'}</span></button><ArrowRight size={14} aria-hidden /></li>)}</ul> : <p className="w-empty">No notes yet.</p>}</Card>;
 }

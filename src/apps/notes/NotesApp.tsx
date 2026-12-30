@@ -1,12 +1,12 @@
 import { ArrowDownWideNarrow, Clock, Hash, NotebookPen, PanelLeft, Pin, Plus, Shapes, Star, StickyNote } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { fmtAgo } from '@/core/dates';
 import { create, purge, tagCounts } from '@/core/services/records';
 import { search } from '@/core/services/search';
 import { useNow } from '@/core/state/now';
 import { setSession, useSession } from '@/core/state/session';
-import { get, useCategories, useData, useNotes, useSubjects } from '@/core/store';
-import type { ID, Note } from '@/core/types';
+import { get, useCategories, useData, useNotes, useSubjectMap, useSubjects } from '@/core/store';
+import type { ID, Note, Subject } from '@/core/types';
 import { Button, cx, Dot, Empty, IconButton, Menu, SearchField } from '@/ui';
 import { useSize } from '../calendar/model';
 import { NoteEditor } from './NoteEditor';
@@ -28,10 +28,21 @@ const inScope = (n: Note, scope: string, liveSubjects: Set<ID>): boolean => {
   return true;
 };
 
+/** Redrawn only when its own note changes, so saving one note doesn't redraw hundreds. */
+const NoteRow = memo(function NoteRow({ n, subject, ago, open, on, select }: { n: Note; subject?: Subject; ago: string; open: boolean; on: boolean; select: (id: ID) => void }) {
+  return (
+    <li><button type="button" className={cx('note-row', on && 'on')} aria-current={open ? 'true' : undefined} onClick={() => select(n.id)}>
+      <span className="note-row-top"><strong className="truncate">{n.title || 'Untitled note'}</strong>{n.pinned && <Pin size={13} fill="currentColor" aria-label="Pinned" />}{n.favorite && <Star size={13} fill="currentColor" aria-label="Favorite" className="fav" />}</span>
+      <span className="excerpt">{n.text.slice(0, 400).trim().replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').slice(0, 140) || 'Nothing written yet'}</span>
+      <span className="note-row-foot">{subject && <><Dot color={subject.color} /><span className="truncate">{subject.name}</span></>}<time>{ago}</time></span>
+    </button></li>
+  );
+});
+
 export default function NotesApp() {
   useNow(); // Keeps "5 min ago" honest.
   const notes = useNotes(), subjects = useSubjects(), categories = useCategories();
-  const state = useData();
+  const state = useData(), subjectMap = useSubjectMap();
   const { noteId, scope, sort, pane } = useSession((s) => s.notes);
   const [query, setQuery] = useState('');
   const [focusMode, setFocusMode] = useState(false);
@@ -55,6 +66,9 @@ export default function NotesApp() {
     if (n && n.id !== next && n.rev === 1 && !n.title && !n.text && !n.itemIds.length && !n.resourceIds.length) void purge('notes', n.id);
   };
   const select = (id: ID) => { dropBlank(id); setSession('notes', { noteId: id, pane: 'note' }); };
+  const latest = useRef(select);
+  useEffect(() => { latest.current = select; });
+  const [pick] = useState(() => (id: ID) => latest.current(id));
   const add = () => {
     const [kind, id] = scope.split(/:(.*)/s);
     const n = create('notes', { subjectId: kind === 'subject' && id !== 'none' ? id : null, categoryId: kind === 'category' ? id : null, tags: kind === 'tag' ? [id] : [], pinned: kind === 'pinned', favorite: kind === 'favorites' });
@@ -82,7 +96,7 @@ export default function NotesApp() {
         <aside className={cx('side', !three && 'floating')} aria-label="Note folders">
           <ul>{SMART.map(([k, l, I]) => row(k, l, <I size={16} aria-hidden />))}</ul>
           <h2>Subjects</h2>
-          <ul>{subjects.map((s) => row(`subject:${s.id}`, s.name, <Dot color={s.color} />, notes.filter((n) => n.subjectId === s.id).length))}{notes.some((n) => !n.subjectId) && row('subject:none', 'No subject', <Dot color={null} />, notes.filter((n) => !n.subjectId).length)}</ul>
+          <ul>{subjects.map((s) => row(`subject:${s.id}`, s.name, <Dot color={s.color} />, notes.filter((n) => n.subjectId === s.id).length))}{notes.some((n) => !live.has(n.subjectId ?? '')) && row('subject:none', 'No subject', <Dot color={null} />, notes.filter((n) => !live.has(n.subjectId ?? '')).length)}</ul>
           {!!categories.length && <><h2>Categories</h2><ul>{categories.map((c) => row(`category:${c.id}`, c.name, <Shapes size={15} aria-hidden />, notes.filter((n) => n.categoryId === c.id).length))}</ul></>}
           {!!tags.length && <><h2>Tags</h2><ul>{tags.map((t) => row(`tag:${t.tag}`, t.tag, <Hash size={15} aria-hidden />, t.count))}</ul></>}
         </aside>
@@ -97,11 +111,7 @@ export default function NotesApp() {
             <SearchField label="Search notes" value={query} onChange={setQuery} />
           </header>
           {list.length ? <ul>{list.map((n) => (
-            <li key={n.id}><button type="button" className={cx('note-row', n.id === noteId && !one && 'on')} aria-current={n.id === noteId ? 'true' : undefined} onClick={() => select(n.id)}>
-              <span className="note-row-top"><strong className="truncate">{n.title || 'Untitled note'}</strong>{n.pinned && <Pin size={13} fill="currentColor" aria-label="Pinned" />}{n.favorite && <Star size={13} fill="currentColor" aria-label="Favorite" className="fav" />}</span>
-              <span className="excerpt">{n.text.trim().replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').slice(0, 140) || 'Nothing written yet'}</span>
-              <span className="note-row-foot">{n.subjectId && live.has(n.subjectId) && <><Dot color={state.subjects[n.subjectId].color} /><span className="truncate">{state.subjects[n.subjectId].name}</span></>}<time>{fmtAgo(n.updatedAt)}</time></span>
-            </button></li>
+            <NoteRow key={n.id} n={n} subject={subjectMap[n.subjectId ?? '']} ago={fmtAgo(n.updatedAt)} open={n.id === noteId} on={n.id === noteId && !one} select={pick} />
           ))}</ul> : <Empty icon={NotebookPen} title={query ? `No notes match “${query}”` : 'No notes here yet'} action={!query && <Button variant="primary" icon={Plus} onClick={add}>New note</Button>}>{query ? 'Search looks at titles, text, tags and subjects.' : 'Notes you write here save by themselves.'}</Empty>}
         </section>
       )}

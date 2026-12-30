@@ -1,24 +1,24 @@
-import { Link2, ListChecks, Paperclip, Plus, StickyNote, Tag, Trash2, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Link2, ListChecks, MapPin, Paperclip, Plus, StickyNote, Tag, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { addDays, diffDays, weekday } from '@/core/dates';
 import { newId } from '@/core/id';
 import { prefs } from '@/core/preferences';
-import { safeUrl } from '@/core/schema';
-import { create } from '@/core/services/records';
+import { MAX_LOCATION, safeUrl } from '@/core/schema';
+import { createSaved } from '@/core/services/records';
 import { useNow } from '@/core/state/now';
 import { get } from '@/core/store';
 import type { ISODate, Item, LinkRef, Recurrence, Step } from '@/core/types';
 import { editItem, showOnCalendar, useShell, type EditorTarget } from '@/shell/shellStore';
-import { Button, Checkbox, cx, DateField, Dialog, Field, IconButton, Input, Segmented, Select, SizePicker, SubjectSelect, TagInput, Textarea, TimeField, toast, TypeSelect } from '@/ui';
+import { Button, Checkbox, confirm, cx, DateField, Dialog, Field, IconButton, Input, Segmented, Select, SizePicker, SubjectSelect, TagInput, Textarea, TimeField, toast, TypeSelect } from '@/ui';
 import { AttachmentList } from './Attachments';
 import { deleteItem, isScheduled, isTaskType, saveItem } from './itemActions';
 import { pickRecord } from './picker';
 
-type Draft = Pick<Item, 'typeId' | 'title' | 'description' | 'notes' | 'subjectId' | 'start' | 'end' | 'startTime' | 'endTime' | 'size' | 'priority' | 'steps' | 'links' | 'resourceIds' | 'tags' | 'repeat'>;
+type Draft = Pick<Item, 'typeId' | 'title' | 'description' | 'notes' | 'subjectId' | 'start' | 'end' | 'startTime' | 'endTime' | 'location' | 'size' | 'priority' | 'steps' | 'links' | 'resourceIds' | 'tags' | 'repeat'>;
 
 const initial = ({ id, occurrence, draft }: EditorTarget): Draft => {
   const base: Draft = {
-    typeId: prefs().calendar.defaultType, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null,
+    typeId: prefs().calendar.defaultType, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '',
     size: prefs().todo.defaultSize, priority: 'auto', steps: [], links: [], resourceIds: [], tags: [], repeat: null,
   };
   const item = get('items', id);
@@ -126,8 +126,12 @@ export function LinksField({ links, onChange }: { links: LinkRef[]; onChange: (l
   );
 }
 
-function Form({ target, close }: { target: EditorTarget; close: () => void }) {
-  const [d, setD] = useState(() => initial(target));
+function Form({ target, close, cancel, onType, dirty }: { target: EditorTarget; close: () => void; cancel: () => void; onType: (id: string) => void; dirty: RefObject<boolean> }) {
+  const [start] = useState(() => initial(target));
+  const [d, setD] = useState(start);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { onType(d.typeId); }, [d.typeId, onType]);
+  useEffect(() => { dirty.current = JSON.stringify(d) !== JSON.stringify(start); return () => { dirty.current = false; }; }, [d, start, dirty]);
   const [tried, setTried] = useState(false);
   const { today } = useNow();
   const item = get('items', target.id);
@@ -160,10 +164,14 @@ function Form({ target, close }: { target: EditorTarget; close: () => void }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!d.title.trim() || dateError || timeError || (scheduled && !d.end)) return;
+    if (saving || !d.title.trim() || dateError || timeError || (scheduled && !d.end)) return;
     const clean: Partial<Item> = { ...d, title: d.title.trim(), size: task ? d.size : null, ...(d.repeat === null && item?.repeat && { completedAt: null }) };
-    if (item) { if (await saveItem(item, clean, target.occurrence ?? null)) close(); return; }
-    const made = create('items', clean);
+    // The form stays open, with everything in it, unless the change really was saved.
+    setSaving(true);
+    if (item) { if (await saveItem(item, clean, target.occurrence ?? null)) close(); setSaving(false); return; }
+    const made = await createSaved('items', clean);
+    setSaving(false);
+    if (!made) return;
     close();
     const type = get('itemTypes', made.typeId)?.name ?? 'Item';
     toast(`${type} added`, made.end ? { action: { label: 'Show', run: () => showOnCalendar(made.end) } } : {});
@@ -204,6 +212,8 @@ function Form({ target, close }: { target: EditorTarget; close: () => void }) {
           )}
           <RepeatField rule={d.repeat} anchor={d.start ?? d.end} onChange={(repeat) => patch({ repeat })} />
         </div>
+        {/* Exams happen somewhere too. A task keeps the field only if it already has a place. */}
+        {(scheduled || d.location) && <Field label="Location">{(id) => <div className="with-icon"><MapPin size={16} aria-hidden /><Input id={id} value={d.location} maxLength={MAX_LOCATION} placeholder="Add a location, venue, building, or room..." onChange={(e) => patch({ location: e.target.value })} />{d.location && <IconButton small icon={X} label="Remove location" onClick={() => patch({ location: '' })} />}</div>}</Field>}
         <Field label="Description">{(id) => <Textarea id={id} rows={3} value={d.description} placeholder="Instructions, page numbers, rubric…" onChange={(e) => patch({ description: e.target.value })} />}</Field>
         {extras.has('steps') && <StepsField steps={d.steps} onChange={(steps) => patch({ steps })} />}
         {extras.has('links') && <LinksField links={d.links} onChange={(links) => patch({ links })} />}
@@ -222,8 +232,8 @@ function Form({ target, close }: { target: EditorTarget; close: () => void }) {
       </div>
       <footer className="dialog-foot">
         {item && <Button variant="ghost" icon={Trash2} className="grow" onClick={async () => { if (await deleteItem(item, target.occurrence)) close(); }}>Delete</Button>}
-        <Button variant="ghost" onClick={close}>Cancel</Button>
-        <Button variant="primary" type="submit">{item ? 'Save changes' : `Add ${(get('itemTypes', d.typeId)?.name ?? 'item').toLowerCase()}`}</Button>
+        <Button variant="ghost" onClick={cancel}>Cancel</Button>
+        <Button variant="primary" type="submit" aria-disabled={saving}>{item ? 'Save changes' : `Add ${(get('itemTypes', d.typeId)?.name ?? 'item').toLowerCase()}`}</Button>
       </footer>
     </form>
   );
@@ -233,10 +243,16 @@ export function ItemEditorHost() {
   const target = useShell((s) => s.editor);
   const [shown, setShown] = useState(target);
   if (target && target !== shown) setShown(target);
+  const [typeId, setType] = useState('');
+  const dirty = useRef(false);
   const close = () => editItem(null);
+  const cancel = async () => {
+    if (!dirty.current || (await confirm({ title: 'Discard what you’ve entered?', body: 'It hasn’t been saved yet.', action: 'Discard', cancel: 'Keep editing', danger: true }))) close();
+  };
+  const name = (get('itemTypes', typeId)?.name ?? 'item').toLowerCase();
   return (
-    <Dialog open={!!target} onClose={close} width={660} className={cx('item-editor')} title={shown?.id ? `Edit ${(get('itemTypes', get('items', shown.id)?.typeId)?.name ?? 'item').toLowerCase()}` : 'New item'}>
-      {shown && <Form key={shown.id ?? 'new'} target={shown} close={close} />}
+    <Dialog open={!!target} onClose={() => void cancel()} width={660} className={cx('item-editor')} title={`${shown?.id ? 'Edit' : 'New'} ${name}`}>
+      {shown && <Form key={shown.id ?? 'new'} target={shown} close={close} cancel={() => void cancel()} onType={setType} dirty={dirty} />}
     </Dialog>
   );
 }

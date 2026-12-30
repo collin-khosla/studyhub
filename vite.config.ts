@@ -1,14 +1,41 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+/**
+ * Built pages may only run their own scripts and only talk to their own address, so even a bug
+ * couldn't send someone's work elsewhere. Written into the page because static hosts vary in what headers they allow.
+ */
+const contentSecurity = (): Plugin => ({
+  name: 'studyhub-csp',
+  apply: 'build',
+  transformIndexHtml: {
+    order: 'post',
+    handler(html) {
+      const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+      const policy = [
+        "default-src 'self'", `script-src 'self' ${inline.join(' ')}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:", "font-src 'self'",
+        "connect-src 'self'", 'frame-src blob:', "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+      ].join('; ');
+      return html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
+    },
+  },
+});
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(version) },
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: { target: 'es2022', chunkSizeWarningLimit: 700 },
   test: { environment: 'node', include: ['src/**/*.test.ts'] },
   plugins: [
     react(),
+    contentSecurity(),
     VitePWA({
       // The person decides when to reload, so an update never interrupts writing.
       registerType: 'prompt',
@@ -40,6 +67,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // Latin subsets are precached. Other scripts are cached the first time they are used.
         globIgnores: ['**/*{cyrillic,greek,vietnamese}*.woff2'],
+        importScripts: ['sw-notify.js'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         runtimeCaching: [

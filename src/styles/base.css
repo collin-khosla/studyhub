@@ -43,3 +43,10 @@ kbd {
 @keyframes sheet-down { to { transform: translateY(100%); } }
 @keyframes app-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes spin { to { transform: rotate(1turn); } }
+
+/* Windows high contrast removes backgrounds and shadows, so state needs outlines there. */
+@media (forced-colors: active) {
+  .btn, .icon-btn, .input, .sheet, .widget, .dialog, .pop, .toast, .ev, .tg-ev, .folder-face, .card-art, .load-block, .fort-bar { border: 1px solid ButtonBorder; }
+  [aria-checked='true'], [aria-pressed='true'], [aria-current], [aria-selected='true'], .on, .selected, .today { outline: 2px solid Highlight; outline-offset: -2px; }
+  .toggle, .checkbox, .dot, .size-glyph, .app-icon { forced-color-adjust: none; }
+}

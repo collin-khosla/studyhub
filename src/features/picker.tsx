@@ -2,7 +2,7 @@ import { FileUp, NotebookPen, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { search } from '@/core/services/search';
-import { useData } from '@/core/store';
+import { liveSubjects, useData } from '@/core/store';
 import type { ID } from '@/core/types';
 import { AppIcon, Button, cx, Dialog, Empty, SearchField } from '@/ui';
 import { chooseFiles, FileGlyph, upload } from './files';
@@ -27,7 +27,7 @@ function Body({ req, done }: { req: Request; done: (id: ID | null) => void }) {
     if (q.trim()) return search(state, q, 200).filter((h) => h.table === req.kind && ok(h.id)).slice(0, 30).map((h) => ({ id: h.id, title: h.title, detail: `${h.label}${h.detail ? ` · ${h.detail}` : ''}` }));
     return (Object.values(state[req.kind]) as { id: ID; deletedAt: number | null; updatedAt: number; title?: string; name?: string; subjectId: ID | null }[])
       .filter((r) => r.deletedAt === null && ok(r.id)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30)
-      .map((r) => ({ id: r.id, title: r.title || r.name || 'Untitled note', detail: state.subjects[r.subjectId ?? '']?.name ?? '' }));
+      .map((r) => ({ id: r.id, title: r.title || r.name || 'Untitled note', detail: liveSubjects(state)[r.subjectId ?? '']?.name ?? '' }));
   }, [q, state, req]);
   const copy = COPY[req.kind];
   return (

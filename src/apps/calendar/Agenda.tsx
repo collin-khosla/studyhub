@@ -1,11 +1,11 @@
-import { CalendarSearch, CalendarX2, Flag, Play } from 'lucide-react';
+import { CalendarSearch, CalendarX2, Flag, MapPin, Play } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDays, dayOfMonth, fmt, fmtTime, range } from '@/core/dates';
 import { usePrefs } from '@/core/preferences';
-import { expand, type Occurrence } from '@/core/services/recurrence';
+import { nearestOccurrence, type Occurrence } from '@/core/services/recurrence';
 import { search } from '@/core/services/search';
 import { useNow } from '@/core/state/now';
-import { useData } from '@/core/store';
+import { useData, useRecord } from '@/core/store';
 import type { ISODate } from '@/core/types';
 import { toggleDone } from '@/features/itemActions';
 import { Button, Checkbox, cx, Empty, tone } from '@/ui';
@@ -15,7 +15,7 @@ export function AgendaRow({ occ, day, actions }: { occ: Occurrence; day: ISODate
   const color = useColor();
   const mode = usePrefs((p) => p.calendar.timeFormat);
   const type = useData((s) => s.itemTypes[occ.item.typeId]);
-  const subject = useData((s) => s.subjects[occ.item.subjectId ?? '']);
+  const subject = useRecord('subjects', occ.item.subjectId);
   const task = type?.tracksCompletion ?? true;
   const { startTime, endTime } = occ.item;
   const range = occ.start !== occ.end;
@@ -25,9 +25,9 @@ export function AgendaRow({ occ, day, actions }: { occ: Occurrence; day: ISODate
   return (
     <li className={cx('ag-row tone', occ.done && 'done')} style={tone(color(occ.item))}>
       {task ? <Checkbox checked={occ.done} label={`${occ.done ? 'Reopen' : 'Complete'} ${occ.item.title}`} onChange={(v) => toggleDone(occ.item, v, occ.item.repeat ? occ.date : null)} /> : <span className="ag-bar" aria-hidden />}
-      <button type="button" onClick={(e) => actions.open(occ, e.currentTarget)}>
+      <button type="button" data-occ={occ.key} onClick={(e) => actions.open(occ, e.currentTarget)}>
         <strong className="truncate">{occ.item.title}</strong>
-        <small>{task && range && (day === occ.end ? <Flag size={11} fill="currentColor" aria-hidden /> : <Play size={10} aria-hidden />)}<span>{note}</span>{subject?.deletedAt === null && <span>{subject.name}</span>}<span>{type?.name}</span></small>
+        <small>{task && range && (day === occ.end ? <Flag size={11} fill="currentColor" aria-hidden /> : <Play size={10} aria-hidden />)}<span>{note}</span>{subject?.deletedAt === null && <span>{subject.name}</span>}<span>{type?.name}</span>{occ.item.location && <span className="place"><MapPin size={12} aria-hidden /><span className="sr-only">Location: </span><span className="truncate">{occ.item.location}</span></span>}</small>
       </button>
     </li>
   );
@@ -64,15 +64,16 @@ export function SearchResults({ query, actions }: { query: string; actions: Cale
     const ids = new Set(search(state, query, 400).filter((h) => h.table === 'items').map((h) => h.id));
     const map = new Map<ISODate, Occurrence[]>();
     for (const i of visible.filter((x) => ids.has(x.id))) {
-      const all = i.repeat ? expand([i], today, addDays(today, 400)).slice(0, 1) : expand([i], '1900-01-01', '2999-12-31');
-      for (const o of all) map.set(o.end, [...(map.get(o.end) ?? []), o]);
+      // A series shows once: its next occurrence, or its last if it is over.
+      const o = nearestOccurrence(i, today);
+      if (o) map.set(o.end, [...(map.get(o.end) ?? []), o]);
     }
     return [...map].sort(([a], [b]) => a.localeCompare(b));
   }, [state, visible, query, today]);
   return (
     <div className="agenda" tabIndex={0} role="region" aria-label="Search results">
       {groups.map(([d, rows]) => <DayGroup key={d} day={d} rows={rows} today={today} actions={actions} />)}
-      {!groups.length && <Empty icon={CalendarSearch} title={`No dated items match “${query}”`}>Try fewer words, or check the filters on the left.</Empty>}
+      {!groups.length && <Empty icon={CalendarSearch} title={`No dated items match “${query}”`}>Search looks at titles, locations, subjects, tags and descriptions. Hidden subjects and types are left out.</Empty>}
     </div>
   );
 }

@@ -1,16 +1,18 @@
-import { CalendarPlus, FileUp, ListPlus, NotebookPen, Settings, Zap, type LucideIcon } from 'lucide-react';
+import { CalendarPlus, FileUp, ListPlus, MapPin, NotebookPen, Settings, X, Zap, type LucideIcon } from 'lucide-react';
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePrefs, type AppId } from '@/core/preferences';
-import { search, type SearchHit } from '@/core/services/search';
-import { create } from '@/core/services/records';
+import { buildTasks } from '@/core/services/priority';
+import { createSaved } from '@/core/services/records';
+import { fold, search, type SearchHit } from '@/core/services/search';
+import { useNow } from '@/core/state/now';
 import { get, useData } from '@/core/store';
 import { uploadAnywhere } from '@/features/create';
 import { newAssignment, newEvent, newNote } from '@/features/itemActions';
-import { AppIcon, cx, Dialog, toast } from '@/ui';
+import { AppIcon, cx, Dialog, IconButton, toast } from '@/ui';
 import { APPS } from './apps';
-import { openApp, openArchive, openNote, openResource, openSettings, openTask, setOverlay, showOnCalendar, useShell } from './shellStore';
+import { openApp, openArchive, openNote, openResource, openSettings, openTask, setOverlay, showItem, useShell } from './shellStore';
 
-interface Row { key: string; group: string; icon: ReactNode; title: string; detail?: string; label?: string; run: () => void }
+interface Row { key: string; group: string; icon: ReactNode; title: string; detail?: string; label?: string; place?: string; run: () => void }
 const SECTIONS: [string, string, string][] = [
   ['appearance', 'Appearance', 'theme dark light accent color font density motion'], ['workspace', 'Workspace', 'dock pin apps landing'], ['home', 'Home screen', 'widgets'],
   ['entrance', 'Entrance', 'pin lock hold'], ['academics', 'Subjects and types', 'subject color category tag'], ['calendar', 'Calendar', 'week start time format'],
@@ -26,8 +28,12 @@ const go = (h: SearchHit) => {
     openResource(h.id);
   } else if (h.table === 'subjects') openArchive(`subject:${h.id}`);
   else if (h.table === 'folders') openArchive(`folder:${h.id}`);
-  else if (h.isTask && !get('items', h.id)?.repeat) openTask(h.id);
-  else showOnCalendar(get('items', h.id)?.start ?? get('items', h.id)?.end ?? null);
+  else {
+    // Tasks open in To-Do. Events, and exams that are over, only exist on the calendar.
+    const item = get('items', h.id);
+    const task = item && h.isTask ? buildTasks([item], useData.getState().itemTypes, useNow.getState())[0] : undefined;
+    if (task) openTask(task.key); else showItem(h.id);
+  }
 };
 const Glyph = ({ icon: I }: { icon: LucideIcon }) => <span className="pal-glyph"><I size={17} aria-hidden /></span>;
 
@@ -46,7 +52,7 @@ function Palette() {
   const state = useData();
   const order = usePrefs((p) => p.workspace.appOrder);
   const listRef = useRef<HTMLDivElement>(null);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = fold(query).split(/\s+/).filter(Boolean);
 
   const rows = useMemo<Row[]>(() => {
     const match = (text: string) => query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w));
@@ -59,10 +65,10 @@ function Palette() {
     const groups = new Map<AppId, Row[]>();
     for (const h of search(state, query)) {
       const app = appOf(h);
-      groups.set(app, [...(groups.get(app) ?? []), { key: h.key, group: APPS[app].name, icon: <AppIcon id={app} size={28} />, title: h.title, detail: h.detail, label: h.label, run: () => go(h) }]);
+      groups.set(app, [...(groups.get(app) ?? []), { key: h.key, group: APPS[app].name, icon: <AppIcon id={app} size={28} />, title: h.title, detail: h.detail, label: h.label, place: h.table === 'items' ? state.items[h.id].location : '', run: () => go(h) }]);
     }
     const settings: Row[] = SECTIONS.filter(([, name, words]) => match(`${name} ${words} settings`)).slice(0, 4).map(([id, name]) => ({ key: `set-${id}`, group: 'Settings', icon: <Glyph icon={Settings} />, title: name, run: () => openSettings(id) }));
-    const add: Row = { key: 'create', group: 'Create', icon: <Glyph icon={ListPlus} />, title: `Add task “${query.trim()}”`, run: () => { const i = create('items', { title: query.trim(), size: 'M' }); toast('Task added', { action: { label: 'Open', run: () => openTask(i.id) } }); } };
+    const add: Row = { key: 'create', group: 'Create', icon: <Glyph icon={ListPlus} />, title: `Add task “${query.trim()}”`, run: () => void createSaved('items', { title: query.trim(), size: 'M' }).then((i) => i && toast('Task added', { action: { label: 'Open', run: () => openTask(i.id) } })) };
     return [...[...groups.values()].flat(), ...apps, ...actions, ...settings, add];
   }, [query, state, order]);
 
@@ -72,6 +78,7 @@ function Palette() {
 
   return (
     <div className="palette">
+      <IconButton icon={X} label="Close search" className="pal-close" onClick={() => setOverlay(null)} />
       <input autoFocus role="combobox" aria-expanded aria-controls="palette-list" aria-activedescendant={rows[at] ? `pal-${at}` : undefined} aria-label="Search everything" placeholder="Search assignments, notes, files, subjects…" value={q} autoComplete="off"
         onChange={(e) => { setQ(e.target.value); setActive(0); }}
         onKeyDown={(e) => {
@@ -84,7 +91,7 @@ function Palette() {
           <Fragment key={r.key}>
             {r.group !== rows[i - 1]?.group && <div className="menu-label" role="presentation">{r.group}</div>}
             <div id={`pal-${i}`} role="option" aria-selected={i === at} className={cx('pal-row', i === at && 'on')} onMouseMove={() => i !== at && setActive(i)} onClick={() => run(r)}>
-              {r.icon}<span className="truncate"><strong><Marked text={r.title} words={words} /></strong>{r.detail && <small>{r.detail}</small>}</span>{r.label && <span className="chip">{r.label}</span>}
+              {r.icon}<span className="truncate"><strong><Marked text={r.title} words={words} /></strong>{r.label && <span className="sr-only">, in {r.group}. </span>}{r.detail && <small>{r.place && <MapPin size={12} aria-label="Has a location" />}{r.detail}</small>}</span>{r.label && <span className="chip">{r.label}</span>}
             </div>
           </Fragment>
         ))}

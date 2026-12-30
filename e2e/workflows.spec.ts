@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { choose, enter, go, home, PDF, settings, settle, withSample } from './helpers';
+import { cached, choose, enter, go, home, PDF, settings, settle, withSample } from './helpers';
 
 test('A: an assignment made in Calendar shows in To-Do, and finishing it there finishes it in Calendar', async ({ page }) => {
   const errors = await enter(page);
   await go(page, 'Calendar');
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Assignment' }).click();
-  const form = page.getByRole('dialog');
+  const form = page.getByRole('dialog', { name: 'New assignment' });
   await form.getByLabel('Title').fill('Persuasive essay');
   await choose(page, form.getByRole('combobox', { name: 'Subject' }), 'English');
   await form.getByRole('button', { name: /^Assigned:/ }).click();
@@ -55,7 +55,9 @@ test('B: a PDF can be filed under Science, found by search, previewed and downlo
   await page.getByRole('combobox', { name: 'Search everything' }).fill('photosyn');
   await page.getByRole('option', { name: /Photosynthesis notes/ }).click();
   const preview = page.getByRole('dialog');
-  await expect(preview.locator('iframe.pdf-view')).toHaveAttribute('src', /^blob:/);
+  // Playwright's own Chromium and Firefox have no PDF viewer, so there the file is offered in a new tab instead.
+  if (await page.evaluate(() => navigator.pdfViewerEnabled)) await expect(preview.locator('iframe.pdf-view')).toHaveAttribute('src', /^blob:/);
+  else await expect(preview.getByRole('link', { name: 'Open the PDF in a new tab' })).toHaveAttribute('href', /^blob:/);
   await expect(preview.getByRole('combobox', { name: 'Subject' })).toContainText('Science');
   const saving = page.waitForEvent('download');
   await preview.getByRole('button', { name: 'Download' }).click();
@@ -184,10 +186,7 @@ test('E2: a file that is not a backup is refused and changes nothing', async ({ 
 
 test('F: after one visit, everything opens and saves without a connection', async ({ page, context }) => {
   await home(page);
-  await page.evaluate(() => navigator.serviceWorker.ready);
-  // The first load is not controlled by the worker yet, so load once more while online.
-  await page.reload();
-  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await cached(page);
   await context.setOffline(true);
   await page.reload();
   await page.getByRole('button', { name: /Enter StudyHub/ }).click();

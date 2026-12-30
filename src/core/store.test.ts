@@ -8,7 +8,7 @@ import { create, detach, duplicateNote, emptyTrash, moveFolder, purge, renameTag
 import { search } from './services/search';
 import { IndexedDbAdapter } from './storage/indexeddb';
 import { MemoryAdapter } from './storage/memory';
-import { commit, currentSnapshot, flush, get, initStore, list, replaceEverything, useData } from './store';
+import { commit, currentSnapshot, flush, get, initStore, list, replaceEverything, useData, useStorage } from './store';
 
 let n = 0;
 let db: IndexedDbAdapter;
@@ -40,7 +40,7 @@ describe('persistence', () => {
     const ghost = create('items', { title: 'Ghost' });
     await flush();
     expect(get('items', ghost.id)).toBeUndefined();
-    expect(useData.getState().pending).toBe(0);
+    expect(useStorage.getState().pending).toBe(0);
   });
   it('restores deleted records and purges files with their resource', async () => {
     const blob = new Blob(['hello'], { type: 'text/plain' });
@@ -69,7 +69,7 @@ describe('one record, many apps', () => {
     const s = create('items', { title: 'Vocab', end: '2026-12-29', repeat: { freq: 'daily', interval: 1, weekdays: [], until: null } });
     await setDone(s.id, true, '2026-12-29');
     expect(Object.keys(get('items', s.id)!.done)).toEqual(['2026-12-29']);
-    const single = detach(s.id, '2026-12-31', { title: 'Vocab test' })!;
+    const single = detach(s.id, '2026-12-31', { title: 'Vocab test' })!.item;
     expect(single).toMatchObject({ title: 'Vocab test', end: '2026-12-31', repeat: null });
     expect(get('items', s.id)!.skips).toEqual(['2026-12-31']);
   });
@@ -135,7 +135,7 @@ describe('backup', () => {
   it('round-trips records, relationships, preferences and files into a clean database', async () => {
     const { r, i, note } = await seed();
     const prefs = parsePreferences({ appearance: { theme: 'dark', accent: '#0B7F92' }, entrance: { mode: 'pin', pin: { salt: 's', hash: 'h' } } });
-    const file = await createBackup(currentSnapshot(), prefs, db);
+    const { file } = await createBackup(currentSnapshot(), prefs, db);
     n++;
     await initStore((db = new IndexedDbAdapter(`test-${n}`)));
     expect(list('notes')).toHaveLength(0);
@@ -149,14 +149,15 @@ describe('backup', () => {
   });
   it('merges by most recent edit and keeps local-only records', async () => {
     const { i } = await seed();
-    const backup = await readBackup(await createBackup(currentSnapshot(), DEFAULTS, db));
+    const backup = await readBackup((await createBackup(currentSnapshot(), DEFAULTS, db)).file);
     await new Promise((r) => setTimeout(r, 3));
     await update('items', i.id, { title: 'Edited after backup' });
     create('items', { title: 'Local only' });
     await flush();
-    const merged = await mergeBackup(currentSnapshot(), backup, db);
-    expect(merged.snapshot.items.map((x) => x.title).sort()).toEqual(['Edited after backup', 'Local only']);
-    expect([...merged.blobs.keys()]).toEqual(['b2']);
+    await mergeBackup(backup, db);
+    await reopen();
+    expect(list('items').map((x) => x.title).sort()).toEqual(['Edited after backup', 'Local only']);
+    expect(await db.blobIds()).toEqual(['b2']);
   });
   it('rejects files that are not backups', async () => {
     await expect(readBackup(new Blob(['not a zip']))).rejects.toBeInstanceOf(BackupError);

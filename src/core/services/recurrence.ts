@@ -59,10 +59,30 @@ export function occurrencesOf(item: Item, from: ISODate, to: ISODate): Occurrenc
 
 export const expand = (items: Item[], from: ISODate, to: ISODate) => items.flatMap((i) => occurrencesOf(i, from, to));
 
+/** The first occurrence from a date onwards that passes a test. Stops as soon as it finds one. */
+export function firstOccurrence(item: Item, from: ISODate, ok: (o: Occurrence) => boolean = () => true): Occurrence | null {
+  const anchor = anchorOf(item);
+  if (!anchor) return null;
+  const span = spanOf(item);
+  if (!item.repeat) { const o = make(item, anchor, span); return o.end >= from && ok(o) ? o : null; }
+  // Long enough for a rule such as "every 5 years", and only walked while nothing matches.
+  for (const d of ruleDates(anchor, item.repeat, addDays(from, -span), addDays(from > anchor ? from : anchor, 366 * 100))) {
+    if (addDays(d, span) < from || item.skips.includes(d)) continue;
+    const o = make(item, d, span);
+    if (ok(o)) return o;
+  }
+  return null;
+}
+
 /** The occurrence To-Do should show: the earliest one still open, looking back two weeks at most. */
-export function currentOccurrence(item: Item, today: ISODate): Occurrence | null {
-  const all = occurrencesOf(item, addDays(today, -14), addDays(today, 400));
-  return all.find((o) => !o.done) ?? null;
+export const currentOccurrence = (item: Item, today: ISODate) => firstOccurrence(item, addDays(today, -14), (o) => !o.done);
+
+/** Where to take someone who asks for a repeating item: the next one, or the last one if it has finished. */
+export function nearestOccurrence(item: Item, today: ISODate): Occurrence | null {
+  const next = firstOccurrence(item, today);
+  if (next || !item.repeat) return next ?? occurrencesOf(item, '1900-01-01', '2999-12-31')[0] ?? null;
+  const anchor = anchorOf(item)!;
+  return occurrencesOf(item, anchor, today).at(-1) ?? null;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

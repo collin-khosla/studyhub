@@ -1,7 +1,7 @@
 {
   "name": "studyhub",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A local-first academic workspace: calendar, tasks, course archive and notes on one shared data layer.",
   "type": "module",
   "scripts": {
@@ -13,6 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "shots": "node scripts/screenshots.mjs",
+    "perf": "node scripts/perf.mjs",
     "icons": "node scripts/make-icons.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e"
   },
@@ -30,7 +32,6 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
-    "fflate": "^0.8.4",
     "idb": "^8.0.4",
     "lucide-react": "^1.97.0",
     "radix-ui": "^1.10.1",

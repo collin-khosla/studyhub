@@ -14,11 +14,6 @@ export const isISODate = (v: unknown): v is ISODate =>
 export const isTime = (v: unknown): v is TimeHM => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
 export const toISO = (d: Date): ISODate => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-/** Local noon, which is safe to hand to Intl formatters. */
-export const toDate = (iso: ISODate): Date => {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d, 12);
-};
 export const todayISO = () => toISO(new Date());
 export const addDays = (iso: ISODate, n: number): ISODate => fromUtc(utc(iso) + n * DAY);
 /** b - a in whole days. */
@@ -52,8 +47,9 @@ const fmtCache = new Map<string, Intl.DateTimeFormat>();
 export const fmt = (iso: ISODate, options: Intl.DateTimeFormatOptions) => {
   const key = JSON.stringify(options);
   let f = fmtCache.get(key);
-  if (!f) fmtCache.set(key, (f = new Intl.DateTimeFormat(undefined, options)));
-  return f.format(toDate(iso));
+  // In UTC like the arithmetic above, so a laptop that changes time zone while the page is open can't show the wrong day.
+  if (!f) fmtCache.set(key, (f = new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' })));
+  return f.format(utc(iso));
 };
 export const fmtTime = (t: TimeHM, mode: '12' | '24') => {
   if (mode === '24') return t;

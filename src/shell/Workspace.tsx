@@ -1,10 +1,12 @@
 import { ArrowLeftRight, X } from 'lucide-react';
-import { Component, Suspense, useRef, type ErrorInfo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, useRef, type ErrorInfo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePrefs, type AppId } from '@/core/preferences';
+import { saveAll } from '@/core/store';
 import { Button, cx, IconButton, Spinner, tone, appColor } from '@/ui';
-import { APPS } from './apps';
+import { APPS, preloadApps } from './apps';
 import { Dock, TabBar } from './Dock';
 import { closePane, swapPanes, useShell } from './shellStore';
+import { setTitle } from './title';
 import { TopBar } from './TopBar';
 
 /** Contains a crash to the app it happened in. Data is saved separately, so nothing is lost. */
@@ -14,6 +16,8 @@ class AppBoundary extends Component<{ name: string; children: ReactNode }, { err
   componentDidCatch(error: Error, info: ErrorInfo) { console.error(`${this.props.name} crashed`, error, info.componentStack); }
   render() {
     if (!this.state.error) return this.props.children;
+    // Part of the app failed to download, usually because a new version was published or the connection dropped.
+    if (/module|import|chunk/i.test(this.state.error.message)) return <div className="empty" role="alert"><h3>{this.props.name} couldn’t be loaded</h3><p>Check your connection, then reload. Your work is saved in this browser.</p><Button variant="primary" onClick={() => void saveAll().then(() => location.reload())}>Reload</Button></div>;
     return <div className="empty" role="alert"><h3>{this.props.name} ran into a problem</h3><p>Your work is saved. Reopening the app usually fixes this.</p><Button variant="primary" onClick={() => this.setState({ error: null })}>Reopen {this.props.name}</Button></div>;
   }
 }
@@ -50,6 +54,10 @@ export function Workspace() {
   const entering = useShell((s) => s.entering);
   const { dock, dockSize, dockLabels } = usePrefs((p) => p.workspace);
   const animation = usePrefs((p) => p.entrance.animation);
+  const focused = useShell((s) => s.focused);
+  const here = APPS[panes[focused] ?? panes[0]].name;
+  useEffect(() => { setTitle(here); }, [here]);
+  useEffect(() => { const t = setTimeout(preloadApps, 1500); return () => clearTimeout(t); }, []);
   const host = useRef<HTMLElement>(null);
   const two = panes.length === 2;
   return (

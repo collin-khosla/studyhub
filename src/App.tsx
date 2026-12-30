@@ -1,25 +1,36 @@
 import { Tooltip } from 'radix-ui';
 import { useEffect } from 'react';
 import { prefs, usePrefs } from '@/core/preferences';
-import { chime, PHASE_LABEL, syncLengths, tickTimer } from '@/core/state/focusTimer';
-import { useData } from '@/core/store';
+import { chime, followOtherTabs, PHASE_LABEL, syncLengths, tickTimer, useTimer } from '@/core/state/focusTimer';
+import { useStorage } from '@/core/store';
 import { ItemEditorHost } from '@/features/ItemEditor';
 import { newAssignment } from '@/features/itemActions';
 import { PickerHost } from '@/features/picker';
+import { UploadStatus } from '@/features/files';
 import { ResourcePreviewHost } from '@/features/ResourcePreview';
 import { Home } from '@/home/Home';
 import { APPS } from '@/shell/apps';
+import { StorageBanner, StorageFailure, useLeaveGuard } from '@/shell/storage';
 import { useNotices } from '@/shell/notices';
 import { OverlayHosts } from '@/shell/Overlays';
 import { SearchPaletteHost } from '@/shell/SearchPalette';
 import { goHome, openApp, setOverlay, useShell } from '@/shell/shellStore';
 import { UpdatePrompt } from '@/shell/pwa';
+import { drawTitle } from '@/shell/title';
 import { Workspace } from '@/shell/Workspace';
 import { ConfirmHost, Spinner, toast, ToastHost } from '@/ui';
 
-const systemNotify = (title: string, body: string) => {
+/** The tag makes a second open tab replace the first one's notification instead of repeating it. */
+const systemNotify = (title: string, body: string, tag: string, open?: () => void) => {
   if (!prefs().notifications.system || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  void navigator.serviceWorker?.getRegistration().then(async (r) => { if (r) await r.showNotification(title, { body, icon: '/icon-192.png' }); else new Notification(title, { body }); }).catch(() => {});
+  const options = { body, tag, icon: `${import.meta.env.BASE_URL}icon-192.png` };
+  try {
+    const n = new Notification(title, options);
+    n.onclick = () => { window.focus(); n.close(); open?.(); };
+  } catch {
+    // Phones only allow notifications sent through the service worker.
+    void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, options)).catch(() => {});
+  }
 };
 
 /** Mirrors appearance preferences onto <html>, where the design tokens read them. */
@@ -85,14 +96,17 @@ function useShortcuts() {
 function useTimerEngine() {
   const focus = usePrefs((p) => p.focus);
   useEffect(syncLengths, [focus]);
+  useEffect(followOtherTabs, []);
+  useEffect(() => useTimer.subscribe(drawTitle), []);
   useEffect(() => {
     const t = setInterval(() => {
       const done = tickTimer();
+      drawTitle();
       if (!done) return;
       if (prefs().focus.chime) chime();
       const text = done === 'work' ? 'Focus session complete. Time for a break.' : `${PHASE_LABEL[done]} is over. Ready when you are.`;
       toast(text, { action: { label: 'Open Focus', run: () => openApp('focus') } });
-      systemNotify('StudyHub', text);
+      systemNotify('StudyHub', text, 'focus', () => openApp('focus'));
     }, 500);
     return () => clearInterval(t);
   }, []);
@@ -103,7 +117,7 @@ function EventReminders() {
   const notices = useNotices();
   const lead = usePrefs((p) => p.notifications.lead);
   useEffect(() => {
-    for (const n of notices) if (n.startsIn !== undefined && n.startsIn <= lead && !announced.has(n.id)) { announced.add(n.id); systemNotify(n.title, n.detail); }
+    for (const n of notices) if (n.startsIn !== undefined && n.startsIn <= lead && !announced.has(n.id)) { announced.add(n.id); systemNotify(n.title, n.detail, n.id, n.open); }
   }, [notices, lead]);
   return null;
 }
@@ -111,15 +125,22 @@ function EventReminders() {
 export function App() {
   const stage = useShell((s) => s.stage);
   const entering = useShell((s) => s.entering);
-  const ready = useData((s) => s.status === 'ready');
+  const status = useStorage((s) => s.status);
   useAppearance();
   useShortcuts();
   useTimerEngine();
-  if (!ready) return <Spinner />;
+  useLeaveGuard();
+  if (status === 'loading') return <Spinner />;
+  if (status === 'failed') return <><StorageFailure /><ConfirmHost /><ToastHost /></>;
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
-      {stage === 'workspace' && <Workspace />}
-      {(stage === 'home' || entering) && <Home leaving={entering} />}
+      <div className="frame">
+        <StorageBanner />
+        <div className="frame-body">
+          {stage === 'workspace' && <Workspace />}
+          {(stage === 'home' || entering) && <Home leaving={entering} />}
+        </div>
+      </div>
       <SearchPaletteHost />
       <OverlayHosts />
       <ItemEditorHost />
@@ -128,6 +149,7 @@ export function App() {
       <ConfirmHost />
       <EventReminders />
       <UpdatePrompt />
+      <UploadStatus />
       <ToastHost />
     </Tooltip.Provider>
   );

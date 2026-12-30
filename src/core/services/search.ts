@@ -15,12 +15,19 @@ export interface SearchHit {
   updatedAt: number;
 }
 
-const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+export const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Folding long notes on every keystroke is the slow part, so each record's text is folded once per version. */
+const folded = new WeakMap<object, string>();
+const foldBody = (record: object, text: () => string) => {
+  let s = folded.get(record);
+  if (s === undefined) folded.set(record, (s = fold(text())));
+  return s;
+};
 
-/** Title matches beat metadata, which beats body text. Every word must match somewhere. */
-const scoreOf = (words: string[], title: string, meta: string, body: string): number => {
+/** Title matches beat metadata, which beats body text. Every word must match somewhere. The body arrives folded. */
+const scoreOf = (words: string[], title: string, meta: string, b: string): number => {
   let total = 0;
-  const t = fold(title), m = fold(meta), b = fold(body);
+  const t = fold(title), m = fold(meta);
   for (const w of words) {
     const at = t.indexOf(w);
     if (at === 0) total += 12;
@@ -32,8 +39,8 @@ const scoreOf = (words: string[], title: string, meta: string, body: string): nu
   return total;
 };
 
-const excerpt = (text: string, word: string) => {
-  const at = fold(text).indexOf(word);
+const excerpt = (text: string, body: string, word: string) => {
+  const at = body.indexOf(word);
   if (at < 0) return '';
   const from = Math.max(0, at - 30);
   return `${from > 0 ? '…' : ''}${text.slice(from, at + 70).replace(/\s+/g, ' ').trim()}…`;
@@ -55,21 +62,23 @@ export function search(state: State, query: string, limit = 40): SearchHit[] {
     if (i.deletedAt !== null) continue;
     const s = subject(i.subjectId);
     const type = state.itemTypes[i.typeId];
-    const body = [i.description, i.notes, ...i.steps.map((x) => x.text), ...i.links.map((l) => `${l.label} ${l.url}`)].join(' ');
+    const text = [i.description, i.notes, ...i.steps.map((x) => x.text), ...i.links.map((l) => `${l.label} ${l.url}`)].join(' ');
+    const body = foldBody(i, () => text);
     const open = i.completedAt === null;
-    const score = scoreOf(words, i.title, `${type?.name ?? ''} ${s?.name ?? ''} ${i.tags.join(' ')}`, body);
-    add({ table: 'items', id: i.id, label: type?.name ?? 'Task', isTask: type?.tracksCompletion ?? true, title: i.title, detail: [s?.name, excerpt(body, words[0])].filter(Boolean).join(' · '), color: s?.color ?? type?.color ?? null, score: score && score + (open ? 1 : 0), updatedAt: i.updatedAt });
+    const score = scoreOf(words, i.title, `${type?.name ?? ''} ${s?.name ?? ''} ${i.location} ${i.tags.join(' ')}`, body);
+    add({ table: 'items', id: i.id, label: type?.name ?? 'Task', isTask: type?.tracksCompletion ?? true, title: i.title, detail: [s?.name, i.location, excerpt(text, body, words[0])].filter(Boolean).join(' · '), color: s?.color ?? type?.color ?? null, score: score && score + (open ? 1 : 0), updatedAt: i.updatedAt });
   }
   for (const n of Object.values(state.notes)) {
     if (n.deletedAt !== null) continue;
     const s = subject(n.subjectId);
-    add({ table: 'notes', id: n.id, label: 'Note', isTask: false, title: n.title || 'Untitled note', detail: [s?.name, (excerpt(n.text, words[0]) || n.text.slice(0, 80)).replace(/\s*\n\s*/g, ' · ')].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, n.title, `note ${s?.name ?? ''} ${n.topic} ${state.categories[n.categoryId ?? '']?.name ?? ''} ${n.tags.join(' ')}`, n.text), updatedAt: n.updatedAt });
+    const body = foldBody(n, () => n.text);
+    add({ table: 'notes', id: n.id, label: 'Note', isTask: false, title: n.title || 'Untitled note', detail: [s?.name, (excerpt(n.text, body, words[0]) || n.text.slice(0, 80)).replace(/\s*\n\s*/g, ' · ')].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, n.title, `note ${s?.name ?? ''} ${n.topic} ${state.categories[n.categoryId ?? '']?.name ?? ''} ${n.tags.join(' ')}`, body), updatedAt: n.updatedAt });
   }
   for (const r of Object.values(state.resources)) {
     if (r.deletedAt !== null) continue;
     const s = subject(r.subjectId);
     const label = r.kind === 'link' ? 'Link' : (r.fileName.split('.').pop() ?? 'File').toUpperCase().slice(0, 5);
-    add({ table: 'resources', id: r.id, label, isTask: false, title: r.name, detail: [s?.name, r.description || r.url || r.fileName].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, r.name, `${label} ${r.kind} ${s?.name ?? ''} ${r.topic} ${state.folders[r.folderId ?? '']?.name ?? ''} ${state.categories[r.categoryId ?? '']?.name ?? ''} ${r.tags.join(' ')}`, `${r.description} ${r.url} ${r.fileName}`), updatedAt: r.updatedAt });
+    add({ table: 'resources', id: r.id, label, isTask: false, title: r.name, detail: [s?.name, r.description || r.url || r.fileName].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, r.name, `${label} ${r.kind} ${s?.name ?? ''} ${r.topic} ${state.folders[r.folderId ?? '']?.name ?? ''} ${state.categories[r.categoryId ?? '']?.name ?? ''} ${r.tags.join(' ')}`, foldBody(r, () => `${r.description} ${r.url} ${r.fileName}`)), updatedAt: r.updatedAt });
   }
   for (const s of Object.values(state.subjects)) if (s.deletedAt === null)
     add({ table: 'subjects', id: s.id, label: 'Subject', isTask: false, title: s.name, detail: s.teacher, color: s.color, score: scoreOf(words, s.name, `${s.teacher} ${s.room}`, ''), updatedAt: s.updatedAt });

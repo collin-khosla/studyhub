@@ -5,7 +5,8 @@ import {
   type Note, type NoteRevision, type Recurrence, type Resource, type Snapshot, type Subject, type TableName, type Tables,
 } from './types';
 
-export const DATA_VERSION = 1;
+/** 2 added Item.location. */
+export const DATA_VERSION = 2;
 export const emptySnapshot = (): Snapshot => ({
   items: [], itemTypes: [], subjects: [], categories: [], folders: [], resources: [], notes: [], revisions: [], sessions: [],
 });
@@ -68,6 +69,10 @@ const time = (v: unknown) => (isTime(v) ? v : null);
 const color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : '#56645F');
 const doc = (v: unknown) => (isObj(v) && v.type === 'doc' ? (v as Note['content']) : null);
 
+export const MAX_LOCATION = 200;
+/** One tidy line: pasted addresses often arrive with line breaks and doubled spaces. */
+export const cleanLocation = (v: unknown) => str(v, 2000).replace(/\s+/g, ' ').trim().slice(0, MAX_LOCATION).trim();
+
 export const normalizeTag = (t: string) => t.trim().replace(/^#/, '').replace(/\s+/g, ' ').slice(0, 40);
 const tags = (v: unknown) => [...new Set(refs(v).map(normalizeTag).filter(Boolean))];
 
@@ -119,7 +124,7 @@ export const tidyItem = (i: Item): Item => {
   let { startTime, endTime } = i;
   if (!dated) startTime = endTime = null;
   if (startTime && endTime && (start ?? end) === end && endTime < startTime) [startTime, endTime] = [endTime, startTime];
-  return { ...i, start, end, startTime, endTime, repeat: dated ? i.repeat : null };
+  return { ...i, start, end, startTime, endTime, location: cleanLocation(i.location), repeat: dated ? i.repeat : null };
 };
 
 const normalizers: { [K in TableName]: (r: Raw, b: BaseRecord) => Tables[K] } = {
@@ -127,6 +132,7 @@ const normalizers: { [K in TableName]: (r: Raw, b: BaseRecord) => Tables[K] } = 
     tidyItem({
       ...b, typeId: str(r.typeId) || TYPE.task, title: str(r.title, 500) || 'Untitled', description: str(r.description), notes: str(r.notes),
       subjectId: ref(r.subjectId), start: date(r.start), end: date(r.end), startTime: time(r.startTime), endTime: time(r.endTime),
+      location: str(r.location, 2000),
       size: r.size === 'S' || r.size === 'M' || r.size === 'L' ? r.size : null,
       priority: oneOf(r.priority, ['auto', 'high', 'medium', 'low'], 'auto'),
       completedAt: typeof r.completedAt === 'number' ? r.completedAt : null,
@@ -176,8 +182,66 @@ export const normalizeSnapshot = (input: unknown): { snapshot: Snapshot; dropped
   return { snapshot, dropped };
 };
 
-/** Record-level migrations, keyed by the version they upgrade from. Shared by disk loads and backup imports. */
-const migrations: Record<number, (s: Raw) => Raw> = {};
+/* ── Rich text from outside ───────────────────────────────────────────── */
+
+const NODES = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'blockquote', 'codeBlock', 'horizontalRule', 'hardBreak', 'resource']);
+const MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link']);
+const ATTRS: Record<string, readonly string[]> = { heading: ['level'], orderedList: ['start'], taskItem: ['checked'], codeBlock: ['language'], resource: ['id'] };
+/**
+ * Keeps only what the editor itself can write. A note from a backup is untrusted, and one
+ * unknown node would otherwise make the editor discard the entire note.
+ */
+export function cleanDoc(input: Note['content']): Note['content'] {
+  const walk = (n: unknown, depth: number): Raw[] => {
+    if (!isObj(n) || typeof n.type !== 'string' || depth > 60) return [];
+    if (n.type === 'text') {
+      const text = str(n.text, 2_000_000);
+      const marks = (Array.isArray(n.marks) ? n.marks : []).flatMap((m): Raw[] => {
+        if (!isObj(m) || !MARKS.has(String(m.type))) return [];
+        if (m.type !== 'link') return [{ type: m.type }];
+        const href = safeUrl(isObj(m.attrs) ? m.attrs.href : null);
+        return href ? [{ type: 'link', attrs: { href } }] : [];
+      });
+      return text ? [{ type: 'text', text, ...(marks.length && { marks }) }] : [];
+    }
+    const content = (Array.isArray(n.content) ? n.content : []).flatMap((c) => walk(c, depth + 1));
+    // The words inside something unrecognised are kept; only the wrapper goes.
+    if (!NODES.has(n.type)) return content.length && content.every((c) => c.type === 'text' || c.type === 'hardBreak') ? [{ type: 'paragraph', content }] : content;
+    const attrs = isObj(n.attrs) ? Object.fromEntries((ATTRS[n.type] ?? []).flatMap((k) => { const v = (n.attrs as Raw)[k]; return ['string', 'number', 'boolean'].includes(typeof v) ? [[k, v]] : []; })) : {};
+    return [{ type: n.type, ...(Object.keys(attrs).length && { attrs }), ...(content.length && { content }) }];
+  };
+  return input ? ((walk(input, 0)[0] as Note['content']) ?? null) : null;
+}
+
+/** Cuts links to records that no longer exist, and folder loops, so nothing imported can be unreachable. */
+export function repairReferences(s: Snapshot): Snapshot {
+  const ids = Object.fromEntries(TABLES.map((t) => [t, new Set(s[t].map((r) => r.id))])) as Record<TableName, Set<string>>;
+  const one = (t: TableName, id: string | null) => (id && ids[t].has(id) ? id : null);
+  const many = (t: TableName, list: string[]) => list.filter((id) => ids[t].has(id));
+  const parent = new Map(s.folders.map((f) => [f.id, one('folders', f.parentId)]));
+  for (const f of s.folders) {
+    const seen = new Set([f.id]);
+    for (let at = parent.get(f.id); at; at = parent.get(at)) { if (seen.has(at)) { parent.set(f.id, null); break; } seen.add(at); }
+  }
+  return {
+    ...s,
+    items: s.items.map((i) => ({ ...i, typeId: ids.itemTypes.has(i.typeId) ? i.typeId : TYPE.task, subjectId: one('subjects', i.subjectId), resourceIds: many('resources', i.resourceIds) })),
+    folders: s.folders.map((f) => ({ ...f, parentId: parent.get(f.id) ?? null, subjectId: one('subjects', f.subjectId) })),
+    resources: s.resources.map((r) => ({ ...r, subjectId: one('subjects', r.subjectId), folderId: one('folders', r.folderId), categoryId: one('categories', r.categoryId) })),
+    notes: s.notes.map((n) => ({ ...n, subjectId: one('subjects', n.subjectId), categoryId: one('categories', n.categoryId), itemIds: many('items', n.itemIds), resourceIds: many('resources', n.resourceIds) })),
+    revisions: s.revisions.filter((r) => ids.notes.has(r.noteId)),
+    sessions: s.sessions.map((x) => ({ ...x, itemId: one('items', x.itemId), subjectId: one('subjects', x.subjectId) })),
+  };
+}
+
+/**
+ * Record-level migrations, keyed by the version they upgrade from. Shared by disk loads and
+ * backup imports. The upgraded records are written back in one transaction with the new version.
+ */
+const eachRow = (s: Raw, table: TableName, fn: (r: Raw) => Raw): Raw => ({ ...s, [table]: (Array.isArray(s[table]) ? s[table] : []).map((r: unknown) => (isObj(r) ? fn(r) : r)) });
+const migrations: Record<number, (s: Raw) => Raw> = {
+  1: (s) => eachRow(s, 'items', (r) => ({ location: '', ...r })),
+};
 export const migrate = (input: unknown, from: number): unknown => {
   let s = isObj(input) ? input : {};
   for (let v = from; v < DATA_VERSION; v++) s = migrations[v]?.(s) ?? s;

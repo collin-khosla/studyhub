@@ -3,17 +3,17 @@ import { Popover as RPopover } from 'radix-ui';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { addDays, addMonths, fmt, fmtTime, monthOf, startOfMonth, startOfWeek } from '@/core/dates';
 import { prefs, setPref, usePrefs } from '@/core/preferences';
-import { TYPE } from '@/core/schema';
-import { create } from '@/core/services/records';
-import { expand, type Occurrence } from '@/core/services/recurrence';
+import { MAX_LOCATION, TYPE } from '@/core/schema';
+import { createSaved } from '@/core/services/records';
+import { expand, occurrencesOf, type Occurrence } from '@/core/services/recurrence';
 import { useNow } from '@/core/state/now';
 import { setSession, useSession } from '@/core/state/session';
-import { useSubjects, useTypes } from '@/core/store';
+import { get, useSubjects, useTypes } from '@/core/store';
 import type { ISODate } from '@/core/types';
 import { ItemDetails } from '@/features/ItemDetails';
-import { isTaskType, newItem } from '@/features/itemActions';
+import { isScheduled, isTaskType, newItem } from '@/features/itemActions';
 import { useShell } from '@/shell/shellStore';
-import { Button, cx, Dot, IconButton, Input, MiniMonth, SearchField, Segmented, toast, Toggle, TypeSelect } from '@/ui';
+import { Button, cx, Dialog, Dot, IconButton, Input, MiniMonth, SearchField, Segmented, toast, Toggle, TypeSelect } from '@/ui';
 import { Agenda, SearchResults } from './Agenda';
 import { MonthView } from './MonthView';
 import { useSize, useVisibleItems, type CalendarActions, type Slot } from './model';
@@ -28,21 +28,27 @@ const virtual = (a: Anchor): RefObject<{ getBoundingClientRect: () => DOMRect }>
   // If the element re-renders away while the popover is open, stay where it was.
   return { current: { getBoundingClientRect: () => (a.isConnected ? a.getBoundingClientRect() : last) } };
 };
+/** Agenda rows run the full width of the page and leave no room beside them, so theirs opens underneath. */
+const sideOf = (a?: Anchor) => (a instanceof HTMLElement && a.getBoundingClientRect().width > 420 ? 'bottom' : 'right');
 
 function QuickCreate({ slot, close }: { slot: Slot; close: () => void }) {
   const [title, setTitle] = useState('');
   const [typeId, setTypeId] = useState(slot.startTime ? TYPE.event : prefs().calendar.defaultType);
+  const [location, setLocation] = useState('');
   const mode = usePrefs((p) => p.calendar.timeFormat);
   const task = isTaskType(typeId);
+  const placed = isScheduled(typeId);
   const day = (d: ISODate) => fmt(d, { weekday: 'short', month: 'short', day: 'numeric' });
   const draft = {
     title: title.trim(), typeId, end: slot.end, start: slot.start === slot.end && task ? null : slot.start, size: task ? prefs().todo.defaultSize : null,
-    startTime: slot.startTime ?? null, endTime: slot.endTime ?? null,
+    startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, location: placed ? location : '',
   };
+  const add = async () => { if (draft.title && (await createSaved('items', draft))) { close(); toast(`Added “${draft.title}”`); } };
   return (
-    <form className="quick-create" onSubmit={(e) => { e.preventDefault(); if (!draft.title) return; create('items', draft); close(); toast(`Added “${draft.title}”`); }}>
+    <form className="quick-create" onSubmit={(e) => { e.preventDefault(); void add(); }}>
       <Input autoFocus value={title} aria-label="Title" placeholder={task ? 'What’s due?' : 'What’s happening?'} onChange={(e) => setTitle(e.target.value)} />
       <TypeSelect label="Type" value={typeId} onChange={setTypeId} />
+      {placed && <Input value={location} aria-label="Location" placeholder="Location (optional)" maxLength={MAX_LOCATION} onChange={(e) => setLocation(e.target.value)} />}
       <p className="muted num">{slot.start === slot.end ? `${task && !slot.startTime ? 'Due ' : ''}${day(slot.end)}` : `${day(slot.start)} to ${day(slot.end)}`}{slot.startTime && `, ${fmtTime(slot.startTime, mode)} to ${fmtTime(slot.endTime!, mode)}`}</p>
       <div><Button variant="ghost" onClick={() => { close(); newItem(draft); }}>More options</Button><Button variant="primary" type="submit" disabled={!draft.title}>Add</Button></div>
     </form>
@@ -88,6 +94,9 @@ export default function CalendarApp() {
   const side = roomy ? session.side : sideOpen;
   const [detail, setDetail] = useState<{ occ: Occurrence; at: Anchor } | null>(null);
   const [slot, setSlot] = useState<{ slot: Slot; at: Anchor } | null>(null);
+  // Each opening is a new popover. Reusing one that is still fading out closes it again at once.
+  const [opening, setOpening] = useState(0);
+  const show = (d: { occ: Occurrence; at: Anchor }) => { setSlot(null); setOpening((n) => n + 1); setDetail(d); };
   const detailRef = useMemo(() => (detail ? virtual(detail.at) : undefined), [detail]);
   const slotRef = useMemo(() => (slot ? virtual(slot.at) : undefined), [slot]);
 
@@ -95,11 +104,33 @@ export default function CalendarApp() {
   const setView = (v: View) => setSession('calendar', { view: v });
   const step = (n: number) => go(view === 'month' ? addMonths(date, n) : view === 'agenda' ? addDays(date, n * 30) : addDays(date, n * (view === 'day' ? 1 : narrow ? 3 : 7)));
   const actions: CalendarActions = {
-    open: (occ, at) => { setSlot(null); setDetail({ occ, at }); },
+    open: (occ, at) => show({ occ, at }),
     // Clicking away from an open popover should only close it, not start something new.
-    create: (s, at) => { if (detail || slot) { setDetail(null); setSlot(null); } else setSlot({ slot: s, at }); },
+    create: (s, at) => { if (detail || slot) { setDetail(null); setSlot(null); } else { setOpening((n) => n + 1); setSlot({ slot: s, at }); } },
     goDay: (d) => setSession('calendar', { date: d, view: 'day' }),
   };
+
+  // Arriving from search, Home or a notice: open the item itself, beside where it is drawn.
+  const spotlight = useShell((s) => s.spotlight);
+  useEffect(() => {
+    if (!spotlight || !size.width) return;
+    const t = setTimeout(() => {
+      useShell.setState({ spotlight: null });
+      const item = get('items', spotlight.id);
+      const occ = item && occurrencesOf(item, spotlight.date, spotlight.date)[0];
+      if (!occ) return;
+      const box = host.current!;
+      const el = box.querySelector<HTMLElement>(`[data-occ="${occ.key}"]`) ?? box.querySelector<HTMLElement>(`[data-day="${spotlight.date}"]`);
+      el?.scrollIntoView({ block: 'nearest' });
+      const r = box.getBoundingClientRect();
+      show({ occ, at: el ?? new DOMRect(r.left + r.width / 2 - 190, r.top + 90, 1, 1) });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [spotlight, size.width, host]);
+  const details = detail && <ItemDetails id={detail.occ.item.id} occurrence={detail.occ.item.repeat ? detail.occ.date : null} from="calendar" onClose={() => setDetail(null)} />;
+  const backTo = (at?: Anchor) => (e: Event) => { e.preventDefault(); if (document.activeElement === document.body && at instanceof HTMLElement && at.isConnected) at.focus(); };
+  const lastAt = useRef<Anchor>(undefined);
+  useEffect(() => { lastAt.current = detail?.at ?? slot?.at ?? lastAt.current; }, [detail, slot]);
 
   const keys = useRef({ step, go, setView, today });
   useEffect(() => { keys.current = { step, go, setView, today }; });
@@ -141,15 +172,18 @@ export default function CalendarApp() {
         </div>
       </div>
     </div>
-      <RPopover.Root open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
+      {/* A phone has no room beside a row, so both open as sheets there. */}
+      {narrow && <Dialog open={!!detail} onClose={() => setDetail(null)} title={detail?.occ.item.title ?? ''} hideTitle closer width={420}><div className="dialog-body detail-sheet">{details}</div></Dialog>}
+      {narrow && <Dialog open={!!slot} onClose={() => setSlot(null)} title="Quick add" width={420}><div className="dialog-body create-sheet">{slot && <QuickCreate slot={slot.slot} close={() => setSlot(null)} />}</div></Dialog>}
+      <RPopover.Root key={`detail-${opening}`} open={!!detail && !narrow} onOpenChange={(o) => !o && setDetail(null)}>
         <RPopover.Anchor virtualRef={detailRef as RefObject<HTMLElement>} />
-        <RPopover.Portal><RPopover.Content className="pop detail-pop" side="right" align="start" sideOffset={8} collisionPadding={12} aria-label={detail?.occ.item.title} onOpenAutoFocus={(e) => e.preventDefault()}>
-          {detail && <ItemDetails id={detail.occ.item.id} occurrence={detail.occ.item.repeat ? detail.occ.date : null} from="calendar" onClose={() => setDetail(null)} />}
+        <RPopover.Portal><RPopover.Content className="pop detail-pop" side={sideOf(detail?.at)} align="start" sideOffset={8} collisionPadding={12} aria-label={detail?.occ.item.title} onOpenAutoFocus={(e) => { e.preventDefault(); (e.target as HTMLElement).focus(); }} onCloseAutoFocus={(e) => backTo(lastAt.current)(e)}>
+          {details}
         </RPopover.Content></RPopover.Portal>
       </RPopover.Root>
-      <RPopover.Root open={!!slot} onOpenChange={(o) => !o && setSlot(null)}>
+      <RPopover.Root key={`slot-${opening}`} open={!!slot && !narrow} onOpenChange={(o) => !o && setSlot(null)}>
         <RPopover.Anchor virtualRef={slotRef as RefObject<HTMLElement>} />
-        <RPopover.Portal><RPopover.Content className="pop create-pop" side="right" align="start" sideOffset={8} collisionPadding={12} aria-label="Quick add">
+        <RPopover.Portal><RPopover.Content className="pop create-pop" side="right" align="start" sideOffset={8} collisionPadding={12} aria-label="Quick add" onCloseAutoFocus={(e) => backTo(lastAt.current)(e)}>
           {slot && <QuickCreate slot={slot.slot} close={() => setSlot(null)} />}
         </RPopover.Content></RPopover.Portal>
       </RPopover.Root>

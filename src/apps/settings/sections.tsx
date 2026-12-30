@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { APP_IDS, setPref, usePrefs, type Preferences } from '@/core/preferences';
 import { EFFORT, LEAD_DAYS, SIZE_LABEL } from '@/core/services/priority';
 import { makePin, pinSupported, validPin } from '@/core/services/pin';
+import { setSession } from '@/core/state/session';
 import { useTypes } from '@/core/store';
 import type { Size } from '@/core/types';
 import { WIDGETS } from '@/home/widgets';
@@ -139,7 +140,7 @@ export function CalendarPrefs() {
         <Switch label="Show week numbers" checked={c.weekNumbers} onChange={(weekNumbers) => put({ weekNumbers })} />
       </Group>
       <Group title="Display">
-        <Row label="Default view"><Segmented label="Default view" value={c.view} onChange={(view) => { put({ view }); }} options={opts({ month: 'Month', week: 'Week', day: 'Day', agenda: 'Agenda' })} /></Row>
+        <Row label="Default view"><Segmented label="Default view" value={c.view} onChange={(view) => { put({ view }); setSession('calendar', { view: null }); }} options={opts({ month: 'Month', week: 'Week', day: 'Day', agenda: 'Agenda' })} /></Row>
         <Row label="Color items by" hint="Change the colors themselves in Subjects and types"><Segmented label="Color items by" value={c.colorBy} onChange={(colorBy) => put({ colorBy })} options={opts({ subject: 'Subject', type: 'Type' })} /></Row>
         <Switch label="Show completed work" checked={c.showDone} onChange={(showDone) => put({ showDone })} />
         <Row label="New items start as"><Select label="New items start as" value={types.some((t) => t.id === c.defaultType) ? c.defaultType : null} onChange={(defaultType) => defaultType && put({ defaultType })} options={types.map((t) => ({ value: t.id, label: t.name }))} /></Row>
@@ -171,26 +172,30 @@ export function Alerts() {
   const f = usePrefs((p) => p.focus);
   const n = usePrefs((p) => p.notifications);
   const supported = typeof Notification !== 'undefined';
+  // The browser's own setting has the last word, and it can change while this page is closed.
+  const blocked = supported && Notification.permission === 'denied';
   const ask = async (on: boolean) => {
     if (!on) return set('notifications', { system: false });
     const p = await Notification.requestPermission();
     set('notifications', { system: p === 'granted' });
-    if (p !== 'granted') toast('The browser is blocking notifications. Allow them for this site, then try again.', { tone: 'error' });
+    if (p === 'granted') return;
+    toast(p === 'denied' ? 'The browser is blocking notifications. Allow them for this site in the browser’s settings, then try again.' : 'Notifications stay off until you allow them.', { tone: 'error' });
   };
-  const minutes = (list: number[]) => list.map((m) => ({ value: String(m), label: `${m} min` }));
+  const minutes = (list: number[]) => list.map((m) => ({ value: String(m), label: m ? `${m} min before` : 'When it starts' }));
   const around = (list: number[], v: number) => minutes([...new Set([...list, v])].sort((a, b) => a - b));
+  const lengths = (list: number[], v: number) => around(list, v).map((o) => ({ ...o, label: `${o.value} min` }));
   return (
     <>
       <Group title="Focus timer">
-        <Row label="Focus length"><Select label="Focus length" value={String(f.work)} onChange={(v) => v && set('focus', { work: Number(v) })} options={around([15, 20, 25, 30, 45, 50, 60, 90], f.work)} /></Row>
-        <Row label="Short break"><Select label="Short break" value={String(f.short)} onChange={(v) => v && set('focus', { short: Number(v) })} options={around([3, 5, 10, 15], f.short)} /></Row>
-        <Row label="Long break"><Select label="Long break" value={String(f.long)} onChange={(v) => v && set('focus', { long: Number(v) })} options={around([10, 15, 20, 30], f.long)} /></Row>
+        <Row label="Focus length"><Select label="Focus length" value={String(f.work)} onChange={(v) => v && set('focus', { work: Number(v) })} options={lengths([15, 20, 25, 30, 45, 50, 60, 90], f.work)} /></Row>
+        <Row label="Short break"><Select label="Short break" value={String(f.short)} onChange={(v) => v && set('focus', { short: Number(v) })} options={lengths([3, 5, 10, 15], f.short)} /></Row>
+        <Row label="Long break"><Select label="Long break" value={String(f.long)} onChange={(v) => v && set('focus', { long: Number(v) })} options={lengths([10, 15, 20, 30], f.long)} /></Row>
         <Switch label="Start the next one by itself" checked={f.autoStart} onChange={(autoStart) => set('focus', { autoStart })} />
         <Switch label="Play a chime" hint="When a session or break ends" checked={f.chime} onChange={(chime) => set('focus', { chime })} />
       </Group>
       <Group title="Reminders">
-        <Switch label="System notifications" hint="For events about to start and finished sessions, while StudyHub is open. Nothing can be sent once it’s closed." disabled={!supported} checked={n.system} onChange={(v) => void ask(v)} />
-        <Row label="Remind me before events"><Select label="Remind me before events" value={String(n.lead)} onChange={(v) => v && set('notifications', { lead: Number(v) })} options={around([0, 5, 10, 15, 30, 60], n.lead)} /></Row>
+        <Switch label="System notifications" hint={!supported ? 'This browser doesn’t offer them.' : blocked ? 'Blocked by the browser. Allow notifications for this site in the browser’s settings first.' : 'For events and timed deadlines coming up, and finished focus sessions. They only work while StudyHub is open.'} disabled={!supported} checked={n.system && Notification.permission === 'granted'} onChange={(v) => void ask(v)} />
+        <Row label="Remind me" hint="About events that have a start time and work due at a set time"><Select label="Remind me" value={String(n.lead)} onChange={(v) => v && set('notifications', { lead: Number(v) })} options={around([0, 5, 10, 15, 30, 60], n.lead)} /></Row>
         <Switch label="Remind me to back up" hint="About once a month" checked={n.backup} onChange={(backup) => set('notifications', { backup })} />
       </Group>
     </>
@@ -201,8 +206,8 @@ export function About() {
   const { offlineReady, canInstall, install, installed } = usePwa();
   return (
     <>
-      <div className="about-mark"><Wordmark size={42} /><p className="muted">Version 1.0</p></div>
-      <Group title="Install"><Row label={installed ? 'Installed' : 'Use StudyHub as an app'} hint={installed ? 'You’re using the installed app.' : canInstall ? 'Opens in its own window, without browser tabs.' : 'If your browser supports it, look for Install or Add to Dock in its menu.'}>{canInstall && <Button size="sm" variant="primary" onClick={() => void install()}>Install</Button>}</Row>
+      <div className="about-mark"><Wordmark size={42} /><p className="muted">Version {__APP_VERSION__}</p></div>
+      <Group title="Install"><Row label={installed ? 'Installed' : 'Use StudyHub as an app'} hint={installed ? 'You’re using the installed app.' : canInstall ? 'Opens in its own window, without browser tabs.' : 'In Safari on a Mac, choose File, then Add to Dock. On iPhone or iPad, use Share, then Add to Home Screen. In Chrome or Edge, look for Install in the address bar. Firefox on a computer can’t install it.'}>{canInstall && <Button size="sm" variant="primary" onClick={() => void install()}>Install</Button>}</Row>
         <Row label="Offline use" hint={offlineReady ? 'Ready. Every app, note and stored file works without a connection. Web links still need one.' : 'Gets ready after the first visit to the published app. It isn’t active in development.'}><span className={cx('chip', offlineReady && 'good')}>{offlineReady ? 'Ready' : 'Not ready'}</span></Row></Group>
       <Group title="Privacy"><div className="set-prose"><p>Everything you create is stored in this browser, on this device. StudyHub has no account, no server, no ads and no tracking, and it never uploads your work.</p><p>That also means clearing this site’s data in your browser deletes it. Export a backup from Data and backup now and then, and before changing computers.</p></div></Group>
       <Group title="Not here yet"><div className="set-prose"><p><strong>Exam Line</strong>, an exam planner, is still being built and can’t be opened. <strong>Accounts and sync between devices</strong> aren’t available. To move to another device, export a backup and import it there.</p></div></Group>

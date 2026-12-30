@@ -48,6 +48,8 @@ export interface Item extends BaseRecord {
   end: ISODate | null;
   startTime: TimeHM | null;
   endTime: TimeHM | null;
+  /** Where it happens, in the person's own words. Empty when there is nowhere to name. Never sent anywhere. */
+  location: string;
   size: Size | null;
   priority: PriorityOverride;
   completedAt: number | null;

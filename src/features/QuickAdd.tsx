@@ -5,7 +5,7 @@ import { fmtTime } from '@/core/dates';
 import { prefs, usePrefs } from '@/core/preferences';
 import { TYPE } from '@/core/schema';
 import { entryTimes, quickParse, type ParsedEntry } from '@/core/services/quickParse';
-import { create } from '@/core/services/records';
+import { createSaved } from '@/core/services/records';
 import { useNow } from '@/core/state/now';
 import { get, useRecord, useSubjects } from '@/core/store';
 import type { ID, Item } from '@/core/types';
@@ -31,21 +31,22 @@ export function QuickAdd({ autoFocus, onAdded, onMore, large, subjectId = null }
   const parsed = useMemo(() => quickParse(text, today, subjects), [text, today, subjects]);
   const type = useRecord('itemTypes', parsed.typeId ?? TYPE.task);
   const draft = draftFrom(parsed, TYPE.task, subjectId);
-  const add = (keepOpen: boolean) => {
+  const add = async (keepOpen: boolean) => {
     // Input made only of a date or subject still becomes a task, named after what was typed.
     const title = draft.title || text.trim();
     if (!title) return ref.current?.focus();
-    const item = create('items', { ...draft, title });
+    const item = await createSaved('items', { ...draft, title });
+    if (!item) return; // Not saved, so the line stays put.
     setText('');
     onAdded?.(item, keepOpen);
   };
   const time = draft.startTime ? `${fmtTime(draft.startTime, mode)}${draft.endTime ? ` to ${fmtTime(draft.endTime, mode)}` : ''}` : draft.endTime ? fmtTime(draft.endTime, mode) : null;
   return (
-    <form className={cx('quick-add', large && 'large')} onSubmit={(e) => { e.preventDefault(); add(false); }}>
+    <form className={cx('quick-add', large && 'large')} onSubmit={(e) => { e.preventDefault(); void add(false); }}>
       <div className="quick-line">
         <Plus size={18} aria-hidden />
         <input ref={ref} autoFocus={autoFocus} value={text} aria-label="Add a task" placeholder={large ? 'Lab report due Friday 5pm #science ~large' : 'Add a task. Try “Essay due Friday #english”'} autoComplete="off"
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); add(true); } }} />
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); void add(true); } }} />
         {text.trim() && !large && <Button size="sm" variant="primary" type="submit">Add</Button>}
       </div>
       {text.trim() && (

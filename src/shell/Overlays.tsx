@@ -1,7 +1,7 @@
 import { Columns2, Pin, PinOff } from 'lucide-react';
 import { useState } from 'react';
 import { usePrefs } from '@/core/preferences';
-import { create } from '@/core/services/records';
+import { createSaved } from '@/core/services/records';
 import { newItem } from '@/features/itemActions';
 import { QuickAdd } from '@/features/QuickAdd';
 import { AppIcon, Button, Dialog, IconButton, MOD, Segmented, Textarea, toast } from '@/ui';
@@ -37,18 +37,22 @@ function Launcher() {
   );
 }
 
+/** A half-written note is still here if the box is closed by accident. */
+let captured = '';
 function Capture() {
-  const [kind, setKind] = useState<'task' | 'note'>('task');
-  const [note, setNote] = useState('');
-  const saveNote = () => {
+  const [note, setNote] = useState(captured);
+  const [kind, setKind] = useState<'task' | 'note'>(captured ? 'note' : 'task');
+  const saveNote = async () => {
     const text = note.trim();
     if (!text) return;
     const [first, ...rest] = text.split('\n');
     const body = rest.join('\n').trim();
     const content = body ? { type: 'doc', content: body.split('\n').map((t) => ({ type: 'paragraph', ...(t && { content: [{ type: 'text', text: t }] }) })) } : null;
-    const n = create('notes', { title: first.slice(0, 300), content, text: body });
+    const n = await createSaved('notes', { title: first.slice(0, 300), content, text: body });
+    if (!n) return;
+    captured = '';
     close();
-    toast('Note saved', { action: { label: 'Open', run: () => openNote(n.id) } });
+    toast('Note added', { action: { label: 'Open', run: () => openNote(n.id) } });
   };
   return (
     <div className="dialog-body capture">
@@ -57,8 +61,8 @@ function Capture() {
         <QuickAdd large autoFocus onMore={(d) => { close(); newItem(d); }}
           onAdded={(i, keep) => { if (!keep) close(); toast(`Added “${i.title}”`, { action: { label: 'Show', run: () => (i.startTime ? showOnCalendar(i.end) : openTask(i.id)) } }); }} />
       ) : (
-        <form onSubmit={(e) => { e.preventDefault(); saveNote(); }}>
-          <Textarea autoFocus rows={5} aria-label="Note" placeholder="The first line becomes the title." value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(); }} />
+        <form onSubmit={(e) => { e.preventDefault(); void saveNote(); }}>
+          <Textarea autoFocus rows={5} aria-label="Note" placeholder="The first line becomes the title." value={note} onChange={(e) => { setNote(e.target.value); captured = e.target.value; }} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void saveNote(); }} />
           <div className="quick-foot"><p className="muted"><kbd>{MOD}</kbd> <kbd>↵</kbd> to save</p><Button variant="primary" type="submit" disabled={!note.trim()}>Save note</Button></div>
         </form>
       )}

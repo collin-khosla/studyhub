@@ -17,6 +17,8 @@ Lint rules stop anything outside `src/core/storage` from importing the database 
 
 Calendar and To-Do read the same `items` table. An item appears in To-Do when its type has `tracksCompletion`. There is no copy to keep in step, so completing a task in one app completes it everywhere.
 
+A location is a plain `location` string on the item, cleaned by `cleanLocation` in `core/schema.ts`. Nothing looks it up.
+
 Priority, notifications, insights and recent activity are worked out from records when needed. None of them are stored.
 
 Repeating items are one record with a rule. Completed dates go in `done` and removed dates in `skipped`. Editing a single date splits it into its own item.
@@ -25,13 +27,19 @@ Repeating items are one record with a rule. Completed dates go in `done` and rem
 
 1. A component calls a function in `core/services`, such as `create` or `setDone`.
 2. That calls `commit(ops)`, which updates memory at once so the interface responds immediately.
-3. The same operations are queued and written to IndexedDB in a single transaction.
-4. If the write fails, memory rolls back and the person is told.
+3. The same operations join a queue and are written to IndexedDB in order, each commit in a single transaction.
+4. If the write fails, memory rolls back and the person is told. Forms wait for `saved` and stay open if it fails, so nothing typed is lost.
 5. Other open tabs hear about the change over a `BroadcastChannel`.
 
-File contents are stored apart from their records and are only read when something shows them. They are saved as buffers because Safari can refuse `Blob` values in IndexedDB.
+Put everything that belongs together in one `commit`. It is then saved completely or not at all.
 
-Notes also write a small draft to localStorage while typing. If the tab closes before the save, the draft is recovered on the next visit.
+**Files.** Contents are stored apart from their records and are only read when something shows them. They are saved as buffers because Safari can refuse `Blob` values in IndexedDB. Files over 8 MB are cut into pieces under `<id>/<n>`, since browsers crash or refuse when handed hundreds of megabytes at once. The list of pieces is written last, together with the record, so an interrupted upload never looks finished. `tidy()` removes what one leaves behind.
+
+**Notes.** They save half a second after typing stops, and at least every three seconds while it continues. A small draft also goes to localStorage. If the tab closes before the save, the draft is recovered on the next visit. If another tab changed the note in the meantime, the other text is kept in the version history.
+
+**Unsaved work.** `core/state/unsaved.ts` tracks open forms and pending saves. It decides whether to warn before leaving and what to save before an update.
+
+**When storage can't be opened.** `core/boot.ts` tells two cases apart. If the browser forbids storage, StudyHub runs from memory under a permanent warning. If a database exists but can't be read, it stops and says so instead of showing an empty workspace.
 
 ## Storage and versions
 
@@ -42,6 +50,8 @@ Notes also write a small draft to localStorage while typing. If the tab closes b
 
 Everything read from a backup goes through `normalizeSnapshot`, which drops damaged records, repairs broken references and removes unsafe links.
 
+A backup is a `.zip` read and written by `core/services/zip.ts`. An export is read back and compared before the person is told it worked.
+
 ## Adding an app
 
 1. Create `src/apps/yourapp/YourApp.tsx` with a default export.
@@ -49,6 +59,17 @@ Everything read from a backup goes through `normalizeSnapshot`, which drops dama
 3. Register it in `src/shell/apps.ts` and draw its icon in `src/ui/AppIcon.tsx`.
 
 CSS class names are global, so prefix yours.
+
+## Dialogs and focus
+
+Use `Dialog`, `confirm` and `pickOne` from `src/ui`. Radix returns focus only to a trigger it knows about, and most dialogs here are opened by code. `src/ui/focus.ts` remembers where the person was and puts them back. On phones, `src/shell/keyboard.ts` keeps dialogs inside the area above the on-screen keyboard.
+
+## Security
+
+- The build adds a content security policy to the page (`contentSecurity` in `vite.config.ts`). Only the app's own scripts run, and it can only connect to its own address. The development server has no policy.
+- Uploaded files are never run. Text and web pages are shown as plain text, SVG only as an image, and a PDF is opened only if its contents really are a PDF. Links must be `http`, `https` or `mailto`.
+- Notes are stored as a document tree, not HTML, and go through `cleanDoc` when they are loaded.
+- The PIN hides the screen. It is not a security boundary, and the interface must not suggest otherwise.
 
 ## Adding sync later
 
@@ -63,4 +84,4 @@ Still needed: accounts, a server, file transfer, conflict handling for notes edi
 
 ## Offline
 
-The service worker stores the app itself during the first visit. After that, every app opens and saves with no connection. This is covered by workflow F in `e2e/workflows.spec.ts`, which cuts the connection and then uses each app. New versions wait until the person selects Update.
+The service worker stores the app itself during the first visit. After that, every app opens and saves with no connection. This is covered by workflow F in `e2e/workflows.spec.ts`, which cuts the connection and then uses each app. New versions wait until the person selects Update. An open window looks for one every hour, and `e2e/pwa.spec.ts` publishes a second version to check that updating keeps unsaved work.

@@ -1,13 +1,14 @@
 import { ArrowDownWideNarrow, ChevronRight, Clock, CloudUpload, FileUp, FolderInput, FolderPlus, Folders, Grid2x2, Inbox, Library, Link2, List, MoreHorizontal, PanelLeft, Pencil, Star, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
-import { fmtShort } from '@/core/dates';
+import { fmtShort, toISO } from '@/core/dates';
+import { safeUrl } from '@/core/schema';
 import { addLink, download, extOf, fmtBytes, KIND_LABEL, kindOf, openExternal, type FileKind } from '@/core/services/files';
-import { create, descendants, folderPath, moveFolder, update } from '@/core/services/records';
+import { createSaved, descendants, folderPath, moveFolder, update } from '@/core/services/records';
 import { search } from '@/core/services/search';
 import { setSession, useSession } from '@/core/state/session';
-import { commit, get, useData, useFolders, useResources, useSubjects } from '@/core/store';
+import { commit, get, useData, useFolders, useResources, useSubjectMap, useSubjects } from '@/core/store';
 import type { Folder, FolderKind, ID, Op, Resource } from '@/core/types';
-import { chooseFiles, FileGlyph, upload } from '@/features/files';
+import { chooseFiles, FileGlyph, upload, useUploads } from '@/features/files';
 import { newNote, removeRecords } from '@/features/itemActions';
 import { openResource } from '@/shell/shellStore';
 import { Button, choose, ContextMenu, cx, Dialog, Dot, Empty, Field, IconButton, Input, Menu, MenuButton, SearchField, Segmented, Select, SubjectSelect, toast, tone, type MenuEntry } from '@/ui';
@@ -31,14 +32,16 @@ function FolderDialog({ state, close }: { state: { folder?: Folder; parentId: ID
   const [name, setName] = useState(state.folder?.name ?? '');
   const [kind, setKind] = useState<FolderKind>(state.folder?.kind ?? 'folder');
   const [subjectId, setSubject] = useState(state.subjectId);
-  const save = () => {
+  const save = async () => {
     if (!name.trim()) return;
-    if (state.folder) { void update('folders', state.folder.id, { name: name.trim(), kind }); if (subjectId !== state.folder.subjectId) moveFolder(state.folder.id, null, subjectId); }
-    else create('folders', { name: name.trim(), kind, parentId: state.parentId, subjectId });
+    if (state.folder) {
+      if (!(await update('folders', state.folder.id, { name: name.trim(), kind }).then(() => true, () => false))) return;
+      if (subjectId !== state.folder.subjectId) moveFolder(state.folder.id, null, subjectId);
+    } else if (!(await createSaved('folders', { name: name.trim(), kind, parentId: state.parentId, subjectId }))) return;
     close();
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="dialog-body item-form"><div className="stack">
         <Field label="Name">{(id) => <Input id={id} autoFocus value={name} maxLength={120} placeholder="e.g. Unit 3: Enzymes" onChange={(e) => setName(e.target.value)} />}</Field>
         <div className="field"><span className="field-label">What is it?</span><Segmented fill label="Folder kind" value={kind} onChange={setKind} options={(Object.keys(FOLDER_KIND) as FolderKind[]).map((v) => ({ value: v, label: FOLDER_KIND[v] }))} /></div>
@@ -54,15 +57,16 @@ function LinkDialog({ scope, close }: { scope: string; close: () => void }) {
   const [name, setName] = useState('');
   const [subjectId, setSubject] = useState(filingFor(scope).subjectId);
   const [error, setError] = useState<string | null>(null);
-  const save = () => {
+  const save = async () => {
+    if (!safeUrl(url)) return setError('That isn’t a web address. Try something like example.com/page.');
     const f = filingFor(scope);
-    const r = addLink(url, name, { subjectId, folderId: subjectId === f.subjectId ? f.folderId : null });
-    if (!r) return setError('That isn’t a web address. Try something like example.com/page.');
+    const r = await addLink(url, name, { subjectId, folderId: subjectId === f.subjectId ? f.folderId : null });
+    if (!r) return;
     close();
     toast(`Added ${r.name}`, { action: { label: 'View', run: () => openResource(r.id) } });
   };
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="dialog-body"><div className="stack">
         <Field label="Web address" error={error}>{(id, d) => <Input id={id} aria-describedby={d} aria-invalid={!!error} autoFocus type="url" value={url} placeholder="https://" onChange={(e) => { setUrl(e.target.value); setError(null); }} />}</Field>
         <Field label="Name" hint="Leave empty to use the site’s address.">{(id, d) => <Input id={id} aria-describedby={d} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
@@ -73,6 +77,7 @@ function LinkDialog({ scope, close }: { scope: string; close: () => void }) {
   );
 }
 
+const isLoose = (r: Resource, subjects: Record<ID, unknown>, folders: Record<ID, Folder>) => !subjects[r.subjectId ?? ''] && folders[r.folderId ?? '']?.deletedAt !== null;
 const DRAG = 'application/x-studyhub';
 const dragData = (e: DragEvent, table: 'resources' | 'folders', id: ID) => { e.dataTransfer.setData(DRAG, JSON.stringify({ table, id })); e.dataTransfer.effectAllowed = 'move'; };
 const fileInto = (r: Resource, subjectId: ID | null, folderId: ID | null) => {
@@ -131,13 +136,14 @@ function SideRow({ scope, active, label, icon, count, depth = 0, drop, expand }:
 export default function ArchiveApp() {
   const resources = useResources(), folders = useFolders(), subjects = useSubjects();
   const folderMap = useData((s) => s.folders);
+  const subjectMap = useSubjectMap();
   const state = useData();
   const { scope: rawScope, view, sort, kind } = useSession((s) => s.archive);
   const [query, setQuery] = useState('');
   const [folderDialog, setFolderDialog] = useState<Parameters<typeof FolderDialog>[0]['state'] | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const [progress, setProgress] = useState<[number, number] | null>(null);
+  const progress = useUploads();
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<ID[]>([]);
   const [sideOpen, setSideOpen] = useState(false);
@@ -152,7 +158,9 @@ export default function ArchiveApp() {
   const filing = useMemo(() => filingFor(scope), [scope]);
   const folder = scope.startsWith('folder:') ? folderMap[scopeId] : undefined;
   const subject = subjects.find((s) => s.id === filing.subjectId);
-  const color = (id: ID | null) => subjects.find((s) => s.id === id)?.color;
+  const color = (id: ID | null) => subjectMap[id ?? '']?.color;
+  /** The folder's parent, unless that was deleted. Then the folder moves up rather than disappearing. */
+  const parentOf = (f: Folder) => (f.parentId && folderMap[f.parentId]?.deletedAt === null ? f.parentId : null);
   const browsing = view === 'folders' && !query && !kind;
   const topLevel = scope === 'all' && browsing;
 
@@ -161,14 +169,14 @@ export default function ArchiveApp() {
   const inScope = useMemo(() => {
     if (scope === 'favorites') return resources.filter((r) => r.favorite);
     if (scope === 'links') return resources.filter((r) => r.kind === 'link');
-    if (scope === 'unsorted') return resources.filter((r) => !subjects.some((s) => s.id === r.subjectId) && !folders.some((f) => f.id === r.folderId));
+    if (scope === 'unsorted') return resources.filter((r) => isLoose(r, subjectMap, folderMap));
     if (scope === 'recent') return [...resources].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
     const live = (id: ID | null) => (id && folders.some((f) => f.id === id) ? id : null);
     // Folder view shows one level, like a real drawer. Grid and list show everything underneath.
     if (folder) { const inside = browsing ? [folder.id] : descendants(folders, folder.id); return resources.filter((r) => r.folderId && inside.includes(r.folderId)); }
     if (subject) return resources.filter((r) => r.subjectId === subject.id && (!browsing || !live(r.folderId)));
     return resources;
-  }, [resources, scope, folders, subjects, folder, subject, browsing]);
+  }, [resources, scope, folders, folderMap, subjectMap, folder, subject, browsing]);
 
   const found = useMemo(() => (query.trim() ? new Set(search(state, query, 500).filter((h) => h.table === 'resources').map((h) => h.id)) : null), [state, query]);
   const list = useMemo(() => {
@@ -177,14 +185,11 @@ export default function ArchiveApp() {
     return [...rows].sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true }) : sort === 'size' ? b.size - a.size : sort === 'type' ? kindOf(a).localeCompare(kindOf(b)) || a.name.localeCompare(b.name) : b.createdAt - a.createdAt));
   }, [inScope, found, kind, sort, scope]);
   const kinds = useMemo(() => [...new Set(resources.map(kindOf))].sort(), [resources]);
-  const childFolders = browsing && (folder || subject) ? folders.filter((f) => (folder ? f.parentId === folder.id : f.subjectId === subject!.id && !folderMap[f.parentId ?? '']?.id)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [];
-  const looseFolders = topLevel ? folders.filter((f) => !f.parentId && !subjects.some((s) => s.id === f.subjectId)) : [];
+  const childFolders = browsing && (folder || subject) ? folders.filter((f) => (folder ? f.parentId === folder.id : f.subjectId === subject!.id && !parentOf(f))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [];
+  const looseFolders = topLevel ? folders.filter((f) => !parentOf(f) && !subjectMap[f.subjectId ?? '']) : [];
 
   const receive = useCallback(async (files: File[]) => {
-    if (!files.length) return;
-    setProgress([0, files.length]);
-    await upload(files, filing);
-    setProgress(null);
+    if (files.length) await upload(files, filing);
   }, [filing]);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -231,7 +236,7 @@ export default function ArchiveApp() {
     else openResource(r.id);
   };
   const facts = (r: Resource) => [r.kind === 'link' ? 'Link' : (extOf(r.fileName).toUpperCase() || KIND_LABEL[kindOf(r)]), r.size ? fmtBytes(r.size) : null].filter(Boolean).join(' · ');
-  const day = (ms: number) => fmtShort(new Date(ms).toLocaleDateString('en-CA'));
+  const day = (ms: number) => fmtShort(toISO(new Date(ms)));
   const count = (f: Folder) => { const ids = descendants(folders, f.id); return resources.filter((r) => r.folderId && ids.includes(r.folderId)).length; };
   const plural = (n: number) => (n === 1 ? '1 item' : `${n} items`);
 
@@ -252,7 +257,7 @@ export default function ArchiveApp() {
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void receive([...e.dataTransfer.files]); } }}>
       {side && (
         <aside className={cx('side', !wide && 'floating')} aria-label="Archive places" onClick={() => setSideOpen(false)}>
-          <ul>{SMART.map(([k, label, Icon]) => <SideRow key={k} scope={k} active={scope} label={label} icon={<Icon size={16} aria-hidden />} count={k === 'unsorted' ? resources.filter((r) => !r.subjectId && !r.folderId).length : undefined} drop={k === 'unsorted' ? [null, null] : undefined} />)}</ul>
+          <ul>{SMART.map(([k, label, Icon]) => <SideRow key={k} scope={k} active={scope} label={label} icon={<Icon size={16} aria-hidden />} count={k === 'unsorted' ? resources.filter((r) => isLoose(r, subjectMap, folderMap)).length : undefined} drop={k === 'unsorted' ? [null, null] : undefined} />)}</ul>
           <h2>Subjects</h2>
           <ul>{subjects.map((s) => {
             const kids = folders.some((f) => f.subjectId === s.id);
@@ -278,7 +283,7 @@ export default function ArchiveApp() {
         <div className="arc-tools">
           {selected.length ? (
             <div className="bulk"><strong>{selected.length} selected</strong>
-              <Menu align="start" items={moveMenu((s, f) => { void commit(selected.flatMap((id) => { const r = get('resources', id); return r ? [{ op: 'put', table: 'resources', value: { ...r, subjectId: s, folderId: f, updatedAt: Date.now(), rev: r.rev + 1 } } as Op] : []; })); setSelected([]); })}><Button size="sm" icon={FolderInput}>Move to</Button></Menu>
+              <Menu align="start" items={moveMenu((s, f) => { const before = selected.flatMap((id) => get('resources', id) ?? []); const put = (to?: { subjectId: ID | null; folderId: ID | null }) => commit(before.flatMap((b) => { const r = get('resources', b.id); return r ? [{ op: 'put', table: 'resources', value: { ...r, subjectId: to ? to.subjectId : b.subjectId, folderId: to ? to.folderId : b.folderId, updatedAt: Date.now(), rev: r.rev + 1 } } as Op] : []; })); void put({ subjectId: s, folderId: f }).then(() => toast(`Moved ${plural(before.length)}`, { action: { label: 'Undo', run: () => void put() } }), () => {}); setSelected([]); })}><Button size="sm" icon={FolderInput}>Move to</Button></Menu>
               <Button size="sm" icon={Trash2} onClick={() => { removeRecords(selected.map((id) => ({ table: 'resources', id })), plural(selected.length)); setSelected([]); }}>Delete</Button>
               <Button size="sm" variant="ghost" onClick={() => setSelected([])}>Cancel</Button></div>
           ) : (
@@ -301,7 +306,7 @@ export default function ArchiveApp() {
               {list.map((r) => (
                 <ContextMenu key={r.id} items={resourceMenu(r)}><div role="row" className={cx('arc-tr', selected.includes(r.id) && 'picked')} draggable onDragStart={(e) => dragData(e, 'resources', r.id)}>
                   <span role="cell"><button type="button" onClick={pick(r)}><FileGlyph resource={r} /><span className="truncate"><strong>{r.name}</strong>{r.tags.length > 0 && <small>{r.tags.map((t) => `#${t}`).join(' ')}</small>}</span>{r.favorite && <Star size={13} fill="currentColor" aria-label="Favorite" />}</button></span>
-                  <span role="cell" className="truncate">{state.subjects[r.subjectId ?? '']?.name ?? '–'}</span><span role="cell">{KIND_LABEL[kindOf(r)]}</span><span role="cell">{r.size ? fmtBytes(r.size) : '–'}</span><span role="cell">{day(r.createdAt)}</span>
+                  <span role="cell" className="truncate">{subjectMap[r.subjectId ?? '']?.name ?? '–'}</span><span role="cell">{KIND_LABEL[kindOf(r)]}</span><span role="cell">{r.size ? fmtBytes(r.size) : '–'}</span><span role="cell">{day(r.createdAt)}</span>
                   <span role="cell"><MenuButton small icon={MoreHorizontal} label={`Options for ${r.name}`} items={resourceMenu(r)} /></span>
                 </div></ContextMenu>
               ))}
@@ -319,7 +324,7 @@ export default function ArchiveApp() {
             : scope === 'unsorted' ? <Empty icon={Inbox} title="Everything is filed">Files without a subject land here until you sort them.</Empty> : null)}
           {scope !== 'favorites' && scope !== 'recent' && !query && !kind && (
             <button type="button" className={cx('dropzone', !list.length && !childFolders.length && 'tall')} onClick={async () => receive(await chooseFiles())}>
-              <CloudUpload size={22} strokeWidth={1.7} aria-hidden /><span><strong>{progress ? `Adding ${progress[1]} file${progress[1] === 1 ? '' : 's'}…` : 'Drop files here, or browse'}</strong><small>PDFs, slides, images, documents and more, up to 250 MB each. They stay in this browser.</small></span>
+              <CloudUpload size={22} strokeWidth={1.7} aria-hidden /><span><strong>{progress.total ? `Adding ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : 'Drop files here, or browse'}</strong><small>PDFs, slides, images, documents and more, up to 250 MB each. They stay in this browser.</small></span>
             </button>
           )}
         </div>

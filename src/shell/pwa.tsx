@@ -1,6 +1,6 @@
 import { registerSW } from 'virtual:pwa-register';
 import { create } from 'zustand';
-import { flush } from '@/core/store';
+import { saveAll } from '@/core/store';
 import { Button } from '@/ui';
 
 interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }
@@ -15,7 +15,15 @@ const applyUpdate = registerSW({
   onNeedRefresh: () => usePwaState.setState({ updateReady: true }),
   onOfflineReady: () => usePwaState.setState({ offlineReady: true }),
   // Already controlled by a service worker means the shell was cached on an earlier visit.
-  onRegisteredSW: () => { if (navigator.serviceWorker.controller) usePwaState.setState({ offlineReady: true }); },
+  onRegisteredSW: (_url, registration) => {
+    if (navigator.serviceWorker.controller) usePwaState.setState({ offlineReady: true });
+    if (!registration) return;
+    // An installed app can stay open for days, and browsers only look for new versions when a page loads.
+    let last = Date.now();
+    const look = () => { if (document.visibilityState === 'visible' && navigator.onLine && Date.now() - last > 3_600_000) { last = Date.now(); registration.update().catch(() => {}); } };
+    setInterval(look, 600_000);
+    document.addEventListener('visibilitychange', look);
+  },
 });
 
 export function usePwa() {
@@ -34,8 +42,8 @@ export function UpdatePrompt() {
   const ready = usePwaState((s) => s.updateReady);
   if (!ready) return null;
   return (
-    <div className="update-bar" role="status"><span>A new version is ready.</span>
+    <div className="update-bar" role="status"><span><strong>A new version is ready.</strong> Updating saves your work and reloads StudyHub.</span>
       <Button size="sm" variant="ghost" onClick={() => usePwaState.setState({ updateReady: false })}>Later</Button>
-      <Button size="sm" variant="primary" onClick={() => void flush().then(() => applyUpdate(true))}>Update</Button></div>
+      <Button size="sm" variant="primary" onClick={() => void saveAll().then(() => applyUpdate(true))}>Update</Button></div>
   );
 }

@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { addDays, dayOfMonth, fmt, isoWeek, monthOf, range, startOfMonth, startOfWeek } from '@/core/dates';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { addDays, addMonths, dayOfMonth, fmt, isoWeek, monthOf, range, startOfMonth, startOfWeek, weekday } from '@/core/dates';
 import { usePrefs } from '@/core/preferences';
 import type { Occurrence } from '@/core/services/recurrence';
 import { useNow } from '@/core/state/now';
@@ -24,12 +24,34 @@ export function MonthView({ date, actions, compact, onPick }: { date: ISODate; a
   const shown = drag.applied(occs);
   const color = useColor();
   const [grid, size] = useSize<HTMLDivElement>();
+  // One tab stop for the days, moved with the arrow keys, as in any calendar grid.
+  const [cursor, setCursor] = useState(date);
+  const refocus = useRef(false);
+  const stop = cursor >= first && cursor <= addDays(first, weeks.length * 7 - 1) ? cursor : date;
+  useEffect(() => {
+    if (refocus.current) grid.current?.querySelector<HTMLElement>(`[data-num="${cursor}"]`)?.focus();
+    refocus.current = false;
+  }, [cursor, date, grid]);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const from = (e.target as HTMLElement).dataset.num;
+    if (!from || e.metaKey || e.ctrlKey || e.altKey) return;
+    const moves: Record<string, () => string> = { ArrowLeft: () => addDays(from, -1), ArrowRight: () => addDays(from, 1), ArrowUp: () => addDays(from, -7), ArrowDown: () => addDays(from, 7), Home: () => startOfWeek(from, weekStart), End: () => addDays(startOfWeek(from, weekStart), 6), PageUp: () => addMonths(from, -1), PageDown: () => addMonths(from, 1) };
+    const to = moves[e.key]?.();
+    if (!to) return;
+    e.preventDefault();
+    e.stopPropagation();
+    refocus.current = true;
+    setCursor(to);
+    if (monthOf(to) !== monthOf(date)) onPick(to);
+  };
+  // Week numbers follow the Thursday in each row, whichever day the week starts on.
+  const weekNo = (w: string) => isoWeek(addDays(w, (11 - weekday(w)) % 7));
   const lanes = Math.max(1, Math.floor((size.height / weeks.length - 34) / LANE));
 
   return (
     <div className={cx('month', compact && 'compact', weekNumbers && 'with-weeks')}>
       <div className="month-head" aria-hidden>{weekNumbers && <span />}{range(first, 7).map((d) => <span key={d}>{fmt(d, { weekday: compact ? 'narrow' : 'short' })}</span>)}</div>
-      <div className="month-grid" ref={grid} style={{ gridTemplateRows: `repeat(${weeks.length}, minmax(${compact ? 46 : 84}px, 1fr))` }}>
+      <div className="month-grid" ref={grid} onKeyDown={onKeyDown} style={{ gridTemplateRows: `repeat(${weeks.length}, minmax(${compact ? 46 : 84}px, 1fr))` }}>
         {weeks.map((w) => {
           const segs = layoutRow(shown, w, 7);
           const total = Math.max(0, ...segs.map((s) => s.lane + 1));
@@ -37,7 +59,7 @@ export function MonthView({ date, actions, compact, onPick }: { date: ISODate; a
           const hidden = hiddenPerDay(segs, 7, visible);
           return (
             <div key={w} className="month-week">
-              {weekNumbers && <span className="week-no num" aria-label={`Week ${isoWeek(w)}`}>{isoWeek(w)}</span>}
+              {weekNumbers && <span className="week-no num" aria-label={`Week ${weekNo(w)}`}>{weekNo(w)}</span>}
               {range(w, 7).map((d, i) => {
                 const list = onDay(occs, d);
                 const inSweep = drag.sweep && d >= drag.sweep.start && d <= drag.sweep.end;
@@ -45,7 +67,7 @@ export function MonthView({ date, actions, compact, onPick }: { date: ISODate; a
                   <div key={d} data-day={d} className={cx('day', monthOf(d) !== monthOf(date) && 'out', d === today && 'today', inSweep && 'swept', compact && d === date && 'picked')}
                     onPointerDown={(e) => !compact && drag.sweepDays(e, d)}
                     onClick={(e) => { if (compact) onPick(d); else if (!drag.wasDrag()) actions.create({ start: d, end: d }, e.currentTarget); }}>
-                    <button type="button" className="day-num num" aria-current={d === today ? 'date' : undefined} aria-label={`${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${list.length} item${list.length === 1 ? '' : 's'}`}
+                    <button type="button" className="day-num num" data-num={d} tabIndex={d === stop ? 0 : -1} aria-current={d === today ? 'date' : undefined} aria-label={`${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${list.length} item${list.length === 1 ? '' : 's'}`}
                       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (compact) onPick(d); else actions.goDay(d); }}>{dayOfMonth(d)}</button>
                     {compact && <span className="day-dots" aria-hidden>{list.slice(0, 3).map((o) => <i key={o.key} className="tone" style={tone(color(o.item))} />)}</span>}
                     {!compact && hidden[i] > 0 && (

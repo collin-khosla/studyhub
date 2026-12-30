@@ -2,15 +2,16 @@ import { ArrowRight, CalendarPlus, FileUp, ListPlus, Lock, NotebookPen, Settings
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { fmt } from '@/core/dates';
 import { setPref, usePrefs } from '@/core/preferences';
-import { loadSample } from '@/core/services/sample';
+import { hasSample, loadSample } from '@/core/services/sample';
 import { checkPin } from '@/core/services/pin';
-import { useNow } from '@/core/state/now';
 import { useData } from '@/core/store';
+import { removeExamples } from '@/features/examples';
 import { uploadAnywhere } from '@/features/create';
 import { newAssignment, newNote, newTask } from '@/features/itemActions';
 import { APPS } from '@/shell/apps';
+import { setTitle } from '@/shell/title';
 import { enter, goHome, openSettings, unlock, useShell } from '@/shell/shellStore';
-import { Button, confirm, cx, Dialog, Field, Input, toast, Wordmark } from '@/ui';
+import { AppIcon, Button, confirm, cx, Dialog, Field, Input, toast, Wordmark } from '@/ui';
 import { eventWhen, rows, useHomeData, Widget } from './widgets';
 import './home.css';
 
@@ -60,22 +61,31 @@ function PinDialog() {
   );
 }
 
+const TOUR = [
+  ['calendar', 'Assignments, exams and events, with their times and places.'],
+  ['todo', 'The same assignments, sorted by what needs you first.'],
+  ['archive', 'Files and links, kept by subject and folder.'],
+  ['notes', 'Write as you learn. It saves by itself.'],
+] as const;
 function Welcome() {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const finish = async (sample: boolean) => {
     setBusy(true);
-    if (sample) await loadSample();
+    // If the examples can't be saved, the choice stays open.
+    if (sample && !(await loadSample().then(() => true, () => false))) return setBusy(false);
     setPref('profile', { name: name.trim() });
     setPref('home', { welcomed: true });
-    document.querySelector<HTMLElement>('.enter')?.focus();
+    document.querySelector('.home')?.scrollTo(0, 0);
+    document.querySelector<HTMLElement>('.enter')?.focus({ preventScroll: true });
   };
   return (
     <form className="welcome" onSubmit={(e) => { e.preventDefault(); void finish(false); }}>
-      <h2>Let’s set up your desk</h2>
+      <h2>Everything for school on one desk</h2>
+      <ul className="welcome-apps">{TOUR.map(([id, about]) => <li key={id}><AppIcon id={id} size={34} /><span><strong>{APPS[id].name}</strong>{about}</span></li>)}</ul>
       <Field label="What should we call you?" hint="Only used for your greeting. You can leave it empty.">{(id, d) => <Input id={id} aria-describedby={d} value={name} maxLength={60} autoComplete="given-name" onChange={(e) => setName(e.target.value)} />}</Field>
       <div><Button type="submit" disabled={busy}>Start fresh</Button><Button disabled={busy} onClick={() => void finish(true)}>Explore with example data</Button></div>
-      <p className="muted small">Everything you add stays in this browser. There’s no account, and nothing is uploaded. The example data can be removed in Settings at any time.</p>
+      <p className="muted small">Everything you add stays in this browser, on this device. There’s no account, and nothing is uploaded, so export a backup now and then. Examples can be removed whenever you like.</p>
     </form>
   );
 }
@@ -120,8 +130,8 @@ export function Home({ leaving }: { leaving?: boolean }) {
   const empty = useData((s) => !Object.keys(s.items).length && !Object.keys(s.notes).length && !Object.keys(s.resources).length);
   const d = useHomeData();
   const setup = !welcomed && empty;
-  const { today } = useNow();
-  useEffect(() => { if (!leaving) document.title = 'StudyHub'; }, [leaving, today]);
+  const examples = useData(hasSample);
+  useEffect(() => { if (!leaving) setTitle(null); }, [leaving]);
   return (
     <div className="home" data-leaving={leaving ? animation : undefined} inert={leaving} data-anywhere={mode === 'anywhere' || undefined}
       onClick={(e) => { if (mode === 'anywhere' && !(e.target as HTMLElement).closest('button, input, a, .widget, .welcome, [role=dialog]') && e.currentTarget.contains(e.target as Node)) enter(); }}>
@@ -131,7 +141,7 @@ export function Home({ leaving }: { leaving?: boolean }) {
       </header>
       <main className={cx('home-main', locked && 'locked')}>
         <Hero locked={locked} />
-        {!locked && (setup ? <Welcome /> : <div className="widgets">{rows(widgets.filter((w) => w.on).map((w) => w.id)).map((w) => <div key={w.id} className={cx('w-slot', w.full && 'wide')}><Widget id={w.id} d={d} /></div>)}</div>)}
+        {!locked && (setup ? <Welcome /> : <div className="home-side">{examples && <p className="example-strip"><span>You’re looking at an example semester.</span><button type="button" className="link-btn" onClick={() => void removeExamples()}>Remove examples</button></p>}<div className="widgets">{rows(widgets.filter((w) => w.on).map((w) => w.id)).map((w) => <div key={w.id} className={cx('w-slot', w.full && 'wide')}><Widget id={w.id} d={d} /></div>)}</div></div>)}
       </main>
       <PinDialog />
     </div>

@@ -1,4 +1,4 @@
-import { Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core';
+import { getSchema, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import Highlight from '@tiptap/extension-highlight';
 import { Placeholder } from '@tiptap/extensions';
@@ -6,9 +6,10 @@ import { NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type NodeViewPr
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Code, Highlighter, ImagePlus, Italic, Link2, List, ListChecks, ListOrdered, Minus, Quote, Redo2, SquareCode, Strikethrough, Underline, Undo2, X, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
-import { safeUrl } from '@/core/schema';
+import { cleanDoc, safeUrl } from '@/core/schema';
 import { fmtBytes, KIND_LABEL, kindOf, openExternal } from '@/core/services/files';
 import { useRecord } from '@/core/store';
+import type { RichDoc } from '@/core/types';
 import { FileGlyph, useBlobUrl } from '@/features/files';
 import { openResource } from '@/shell/shellStore';
 import { Button, cx, IconButton, Input, MOD, Popover, Select } from '@/ui';
@@ -44,6 +45,21 @@ export const extensions = [
   Placeholder.configure({ placeholder: 'Start writing. Type # for a heading, - for a list or [ ] for a checklist.' }),
 ];
 export type { JSONContent };
+
+let schema: ReturnType<typeof getSchema> | null = null;
+/**
+ * Checks a stored note before the editor sees it. The editor quietly shows an empty page for
+ * content it can't parse, and the next keystroke would then save that emptiness over the note.
+ */
+export function openable(content: RichDoc | null, text: string): { content: JSONContent | ''; damaged: boolean } {
+  const clean = cleanDoc(content);
+  if (!clean) return text ? plainDoc(text) : { content: '', damaged: false };
+  try {
+    (schema ??= getSchema(extensions)).nodeFromJSON(clean).check();
+    return { content: clean as JSONContent, damaged: false };
+  } catch { return plainDoc(text); }
+}
+const plainDoc = (text: string) => ({ damaged: true, content: { type: 'doc', content: text.split('\n').map((t) => ({ type: 'paragraph', ...(t && { content: [{ type: 'text', text: t }] }) })) } });
 
 const STYLES = [{ value: 'p', label: 'Text' }, { value: '1', label: 'Heading 1' }, { value: '2', label: 'Heading 2' }, { value: '3', label: 'Heading 3' }] as const;
 

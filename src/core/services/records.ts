@@ -1,4 +1,4 @@
-import { addDays, diffDays } from '../dates';
+import { addDays, addMonths, diffDays } from '../dates';
 import { newId } from '../id';
 import { normalizeTag, tidyItem, TYPE } from '../schema';
 import { commit, get, list, useData } from '../store';
@@ -10,7 +10,7 @@ type Draft<K extends TableName> = Partial<Omit<Tables[K], keyof BaseRecord>>;
 
 const blank: { [K in TableName]: Omit<Tables[K], keyof BaseRecord> } = {
   items: {
-    typeId: TYPE.task, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null,
+    typeId: TYPE.task, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '',
     size: null, priority: 'auto', completedAt: null, steps: [], links: [], resourceIds: [], tags: [], repeat: null, skips: [], done: {},
   },
   itemTypes: { name: '', color: '#56645F', tracksCompletion: true, expires: false, builtIn: false, order: 0 },
@@ -43,6 +43,11 @@ export function create<K extends TableName>(table: K, draft: Draft<K>): Tables[K
   void commit([put(table, record)]);
   return record;
 }
+/** Like create, but waits for the disk. Null means it could not be saved, which the person has already been told. */
+export async function createSaved<K extends TableName>(table: K, draft: Draft<K>): Promise<Tables[K] | null> {
+  const record = build(table, draft);
+  return commit([put(table, record)]).then(() => record, () => null);
+}
 export function update<K extends TableName>(table: K, id: ID, patch: Partial<Tables[K]>): Promise<void> {
   const record = raw(table, id);
   return record ? commit([put(table, touch(table, record, patch))]) : Promise.resolve();
@@ -61,8 +66,21 @@ export function trash(targets: { table: TableName; id: ID }[]): Promise<void> {
     return r && r.deletedAt === null ? [put(table, touch(table, r, { deletedAt: at } as Partial<Tables[typeof table]>))] : [];
   }));
 }
+/** Bringing back a folder brings back what was deleted along with it, but nothing deleted separately. */
+const withContents = (targets: { table: TableName; id: ID }[]) => {
+  const { folders, resources } = useData.getState();
+  const all = new Map(targets.map((t) => [`${t.table}/${t.id}`, t]));
+  for (const { id } of targets.filter((t) => t.table === 'folders')) {
+    const at = folders[id]?.deletedAt;
+    if (!at) continue;
+    const inside = descendants(Object.values(folders).filter((f) => f.deletedAt === at), id);
+    for (const f of inside) all.set(`folders/${f}`, { table: 'folders', id: f });
+    for (const r of Object.values(resources)) if (r.deletedAt === at && r.folderId && inside.includes(r.folderId)) all.set(`resources/${r.id}`, { table: 'resources', id: r.id });
+  }
+  return [...all.values()];
+};
 export const restore = (targets: { table: TableName; id: ID }[]): Promise<void> =>
-  commit(targets.flatMap(({ table, id }) => {
+  commit(withContents(targets).flatMap(({ table, id }) => {
     const r = raw(table, id);
     return r ? [put(table, touch(table, r, { deletedAt: null } as Partial<Tables[typeof table]>))] : [];
   }));
@@ -102,15 +120,42 @@ export const shiftDates = (i: Pick<Item, 'start' | 'end'>, days: number) => ({
   start: i.start && addDays(i.start, days), end: i.end && addDays(i.end, days),
 });
 
+/** A copy of a series that begins at one of its occurrences. */
+const copyFrom = (series: Item, date: ISODate, patch: Partial<Item>) => {
+  const { id: _i, createdAt: _c, updatedAt: _u, deletedAt: _d, rev: _r, ...rest } = series;
+  return build('items', { ...rest, ...shiftDates(series, diffDays(anchorOf(series)!, date)), completedAt: null, ...patch });
+};
+/** Notes linked to a series stay linked to the part that was split off. */
+const relink = (from: ID, to: ID) => list('notes').filter((n) => n.itemIds.includes(from)).map((n) => put('notes', touch('notes', n, { itemIds: [...n.itemIds, to] })));
+
 /** Splits one occurrence off a repeating item so it can differ from the series. */
-export function detach(id: ID, date: ISODate, patch: Partial<Item>): Item | null {
+export function detach(id: ID, date: ISODate, patch: Partial<Item>): { item: Item; saved: Promise<void> } | null {
   const series = get('items', id);
   if (!series?.repeat) return null;
-  const offset = diffDays(anchorOf(series)!, date);
-  const { id: _i, createdAt: _c, updatedAt: _u, deletedAt: _d, rev: _r, ...rest } = series;
-  const single = build('items', { ...rest, ...shiftDates(series, offset), completedAt: series.done[date] ?? null, repeat: null, skips: [], done: {}, ...patch });
-  void commit([put('items', touch('items', series, { skips: [...series.skips, date] })), put('items', single)]);
-  return single;
+  const single = copyFrom(series, date, { completedAt: series.done[date] ?? null, skips: [], done: {}, ...patch, repeat: null });
+  return { item: single, saved: commit([put('items', touch('items', series, { skips: [...series.skips, date] })), put('items', single), ...relink(id, single.id)]) };
+}
+const upTo = (series: Item, date: ISODate): Partial<Item> => ({
+  repeat: series.repeat && { ...series.repeat, until: addDays(date, -1) },
+  skips: series.skips.filter((d) => d < date), done: Object.fromEntries(Object.entries(series.done).filter(([d]) => d < date)),
+});
+/** Ends a series just before one occurrence. Earlier ones, and what was completed, stay as they were. */
+export const endBefore = (id: ID, date: ISODate) => {
+  const series = get('items', id);
+  return series?.repeat ? update('items', id, upTo(series, date)) : Promise.resolve();
+};
+/** Changes one occurrence and everything after it. What came before keeps its own dates and history. */
+export function splitSeries(id: ID, date: ISODate, patch: Partial<Item>): { item: Item; saved: Promise<void> } | null {
+  const series = get('items', id);
+  if (!series?.repeat) return null;
+  const later = copyFrom(series, date, {
+    skips: series.skips.filter((d) => d >= date), done: Object.fromEntries(Object.entries(series.done).filter(([d]) => d >= date)),
+  });
+  const start = patch.start !== undefined ? patch.start : later.start;
+  const end = patch.end ?? later.end;
+  const next = touch('items', later, { ...patch, ...(end && seriesDates(later, date, start, end)), ...(patch.repeat !== undefined && { repeat: patch.repeat }) });
+  const whole = next.repeat ? next : { ...next, skips: [], done: {}, completedAt: series.done[date] ?? null };
+  return { item: whole, saved: commit([put('items', touch('items', series, upTo(series, date))), put('items', { ...whole, rev: 1 }), ...relink(id, whole.id)]) };
 }
 export const skipOccurrence = (id: ID, date: ISODate) => {
   const series = get('items', id);
@@ -128,7 +173,11 @@ export const folderPath = (folders: Readonly<Record<ID, Folder>>, id: ID | null)
   for (let f = id ? folders[id] : undefined; f && f.deletedAt === null && !path.includes(f); f = f.parentId ? folders[f.parentId] : undefined) path.unshift(f);
   return path;
 };
-export const descendants = (folders: Folder[], id: ID): ID[] => [id, ...folders.filter((f) => f.parentId === id).flatMap((f) => descendants(folders, f.id))];
+export const descendants = (folders: Folder[], id: ID): ID[] => {
+  const found = [id];
+  for (const at of found) for (const f of folders) if (f.parentId === at && !found.includes(f.id)) found.push(f.id);
+  return found;
+};
 
 /** Moves a folder's subject along with everything inside it. Refuses to move a folder into itself. */
 export function moveFolder(id: ID, parentId: ID | null, subjectId: ID | null): boolean {
@@ -160,20 +209,26 @@ export const renameTag = (from: string, to: string | null) => {
 
 const REVISION_GAP = 5 * 60_000;
 const REVISION_LIMIT = 25;
-/** Saves a note and, every few minutes of editing, keeps the previous version for recovery. */
-export function saveNote(id: ID, patch: Partial<Note>): Promise<void> {
+/**
+ * Saves a note and, every few minutes of editing, keeps the previous version for recovery.
+ * `keep` keeps it regardless, for when another tab wrote something this editor never showed.
+ */
+export function saveNote(id: ID, patch: Partial<Note>, { keep = false } = {}): Promise<void> {
   const note = get('notes', id);
   if (!note) return Promise.resolve();
   const ops: Op[] = [];
   if (patch.content !== undefined && note.text.trim()) {
     const history = Object.values(useData.getState().revisions).filter((r) => r.noteId === id).sort((a, b) => b.createdAt - a.createdAt);
-    if (!history[0] || Date.now() - history[0].createdAt > REVISION_GAP) {
+    // Most of a long note vanishing at once is usually a slip, so that version is kept as well.
+    const slip = note.text.length > 200 && (patch.text ?? '').length < note.text.length / 2;
+    if (keep || slip || !history[0] || Date.now() - history[0].createdAt > REVISION_GAP) {
       ops.push(put('revisions', build('revisions', { noteId: id, title: note.title, content: note.content, text: note.text })));
       for (const old of history.slice(REVISION_LIMIT - 1)) ops.push({ op: 'purge', table: 'revisions', id: old.id });
     }
   }
   ops.push(put('notes', touch('notes', note, patch)));
-  return commit(ops);
+  // The editor reports its own failures, because there the words stay on screen instead of being undone.
+  return commit(ops, { quiet: true });
 }
 /** Brings back an earlier version, first keeping the current one so the restore itself can be undone. */
 export const restoreRevision = (id: ID, revision: { title: string; content: Note['content']; text: string }) => {
@@ -196,12 +251,17 @@ export const duplicateNote = (id: ID) => {
 export function seriesDates(series: Item, occurrence: ISODate, start: ISODate | null, end: ISODate): Partial<Item> {
   const delta = diffDays(occurrence, start ?? end);
   const span = start ? diffDays(start, end) : 0;
-  const anchor = addDays(anchorOf(series)!, delta);
+  const from = anchorOf(series)!;
+  const anchor = addDays(from, delta);
+  // Months differ in length, so monthly and yearly dates are matched by month rather than by a number of days.
+  const byMonth = series.repeat?.freq === 'monthly' || series.repeat?.freq === 'yearly';
+  const months = (d: ISODate) => (Number(d.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(d.slice(5, 7)) - Number(from.slice(5, 7));
+  const moved = (d: ISODate) => (byMonth ? addMonths(anchor, months(d)) : addDays(d, delta));
   const shiftDay = (d: number) => (((d + delta) % 7) + 7) % 7;
   return {
     start: start && anchor, end: addDays(anchor, span),
     repeat: series.repeat && { ...series.repeat, weekdays: series.repeat.weekdays.map(shiftDay) },
-    skips: series.skips.map((d) => addDays(d, delta)),
-    done: Object.fromEntries(Object.entries(series.done).map(([d, at]) => [addDays(d, delta), at])),
+    skips: series.skips.map(moved),
+    done: Object.fromEntries(Object.entries(series.done).map(([d, at]) => [moved(d), at])),
   };
 }

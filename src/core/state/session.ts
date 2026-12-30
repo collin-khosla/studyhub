@@ -29,7 +29,9 @@ const load = (): Session => {
     })) as unknown as Session;
   } catch { return DEFAULT; }
 };
-export const useSession = create<Session>()(() => ({ ...load(), calendar: { ...load().calendar, date: null } }));
+/** A refresh continues where you were. A new visit starts today, in the view chosen in Settings. */
+const refreshed = (() => { try { const v = sessionStorage.getItem('studyhub.visit'); sessionStorage.setItem('studyhub.visit', '1'); return !!v; } catch { return false; } })();
+export const useSession = create<Session>()(() => { const s = load(); return refreshed ? s : { ...s, calendar: { ...s.calendar, view: null, date: null } }; });
 useSession.subscribe((s) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* Not essential. */ } });
 
 type AppSection = Exclude<keyof Session, 'lastApp'>;

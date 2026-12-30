@@ -2,9 +2,9 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { prefs, setPref } from '@/core/preferences';
 import { PALETTE, TYPE } from '@/core/schema';
-import { create, renameTag, reorder, subjectUsage, tagCounts, update } from '@/core/services/records';
-import { list, useCategories, useData, useSubjects, useTypes } from '@/core/store';
-import type { Category, ItemType, Subject } from '@/core/types';
+import { createSaved, renameTag, reorder, subjectUsage, tagCounts, touch, update } from '@/core/services/records';
+import { commit, list, useCategories, useData, useSubjects, useTypes } from '@/core/store';
+import type { Category, ItemType, Op, Subject } from '@/core/types';
 import { removeRecords } from '@/features/itemActions';
 import { Button, ColorPicker, confirm, Dialog, Dot, Empty, Field, IconButton, Input, SortableList, toast } from '@/ui';
 import { Group, Switch } from './Row';
@@ -21,18 +21,21 @@ function Editor({ e, close }: { e: Editing; close: () => void }) {
   const [tracks, setTracks] = useState(e.kind === 'type' ? (e.value?.tracksCompletion ?? true) : true);
   const table = e.kind === 'subject' ? 'subjects' : e.kind === 'type' ? 'itemTypes' : 'categories';
   const taken = e.kind !== 'tag' && list(table).some((r) => r.name.trim().toLowerCase() === name.trim().toLowerCase() && r.id !== e.value?.id);
-  const save = () => {
+  const save = async () => {
     const n = name.trim();
     if (!n || taken) return;
     const order = e.kind === 'tag' ? 0 : Math.max(-1, ...list(table).map((r) => r.order)) + 1;
-    if (e.kind === 'tag') void renameTag(e.value, n);
-    else if (e.kind === 'subject') { const v = { name: n, color, teacher: teacher.trim(), room: room.trim() }; if (e.value) void update('subjects', e.value.id, v); else create('subjects', { ...v, order }); }
-    else if (e.kind === 'type') { if (e.value) void update('itemTypes', e.value.id, { name: n, color, ...(!e.value.builtIn && { tracksCompletion: tracks }) }); else create('itemTypes', { name: n, color, tracksCompletion: tracks, order }); }
-    else if (e.value) void update('categories', e.value.id, { name: n }); else create('categories', { name: n, order });
-    close();
+    const write = (): Promise<unknown> => {
+      if (e.kind === 'tag') return Promise.resolve(renameTag(e.value, n));
+      if (e.kind === 'subject') { const v = { name: n, color, teacher: teacher.trim(), room: room.trim() }; return e.value ? update('subjects', e.value.id, v) : createSaved('subjects', { ...v, order }); }
+      if (e.kind === 'type') return e.value ? update('itemTypes', e.value.id, { name: n, color, ...(!e.value.builtIn && { tracksCompletion: tracks }) }) : createSaved('itemTypes', { name: n, color, tracksCompletion: tracks, order });
+      return e.value ? update('categories', e.value.id, { name: n }) : createSaved('categories', { name: n, order });
+    };
+    // Null means it wasn't saved, and the form keeps what was typed.
+    if (await write().then((r) => r !== null, () => false)) close();
   };
   return (
-    <form onSubmit={(ev) => { ev.preventDefault(); save(); }}>
+    <form onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
       <div className="dialog-body stack">
         <Field label="Name" error={taken ? `You already have a ${TITLE[e.kind]} with this name.` : null} hint={e.kind === 'tag' ? 'If this tag already exists, the two are merged.' : undefined}>{(id, d) => <Input id={id} aria-describedby={d} aria-invalid={taken} autoFocus value={name} maxLength={60} onChange={(ev) => setName(ev.target.value)} />}</Field>
         {(e.kind === 'subject' || e.kind === 'type') && <div className="field"><span className="field-label">Color</span><ColorPicker label="Color" value={color} onChange={setColor} /></div>}
@@ -61,7 +64,7 @@ export function Academics() {
     const used = list('items').filter((i) => i.typeId === t.id);
     const to = t.tracksCompletion ? TYPE.task : TYPE.event;
     if (used.length && !(await confirm({ title: `Delete ${t.name}?`, body: `${uses(used.length)} of this type will become ${t.tracksCompletion ? 'tasks' : 'events'}.`, action: 'Delete type', danger: true }))) return;
-    for (const i of used) void update('items', i.id, { typeId: to });
+    if (!(await commit(used.map((i): Op => ({ op: 'put', table: 'items', value: touch('items', i, { typeId: to }) }))).then(() => true, () => false))) return;
     if (prefs().calendar.defaultType === t.id) setPref('calendar', { defaultType: TYPE.assignment });
     removeRecords([{ table: 'itemTypes', id: t.id }], t.name);
   };

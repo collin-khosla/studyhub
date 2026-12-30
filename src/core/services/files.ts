@@ -71,22 +71,46 @@ const problemWith = async (file: File): Promise<string | null> => {
   return null;
 };
 
-export interface UploadResult { added: Resource[]; failed: { name: string; reason: string }[] }
+export interface UploadResult { added: Resource[]; failed: { name: string; reason: string }[]; /** Already stored, byte for byte, so not added again. */ same: { file: File; as: Resource }[] }
+
+const sameBytes = async (a: Blob, b: Blob) => {
+  const STEP = 4 * 1024 * 1024;
+  for (let at = 0; at < a.size; at += STEP) {
+    const [x, y] = (await Promise.all([a, b].map((f) => f.slice(at, at + STEP).arrayBuffer()))).map((v) => new Uint8Array(v));
+    if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false;
+  }
+  return true;
+};
+/** Only files of exactly the same size are opened and compared, which is almost never more than one. */
+const findSame = async (blob: Blob): Promise<Resource | null> => {
+  for (const r of list('resources')) {
+    if (r.kind !== 'file' || r.size !== blob.size) continue;
+    const stored = await readFile(r).catch(() => null);
+    if (stored && stored.size === blob.size && (await sameBytes(blob, stored))) return r;
+  }
+  return null;
+};
+/** What a PDF must start with. Anything else with that name isn't one, whatever it claims. */
+export const isPdf = async (blob: Blob) => (await blob.slice(0, 1024).text()).includes('%PDF-');
 type Filing = Partial<Pick<Resource, 'subjectId' | 'folderId' | 'categoryId' | 'topic' | 'tags'>>;
 
 /** Saves files one by one, so a single bad file never costs the rest of the batch. */
-export async function addFiles(files: Iterable<File>, filing: Filing = {}, onProgress?: (done: number, total: number) => void): Promise<UploadResult> {
+export async function addFiles(files: Iterable<File>, filing: Filing = {}, { onProgress, copies, signal }: { onProgress?: (done: number, name: string) => void; /** Add files even if they are stored already. */ copies?: boolean; signal?: AbortSignal } = {}): Promise<UploadResult> {
   const all = [...files];
-  const result: UploadResult = { added: [], failed: [] };
+  const result: UploadResult = { added: [], failed: [], same: [] };
   for (const [i, file] of all.entries()) {
+    if (signal?.aborted) break;
+    onProgress?.(i, file.name);
     const problem = await problemWith(file);
     if (problem) result.failed.push({ name: file.name, reason: problem });
     else {
       try {
         const mime = file.type || (extOf(file.name) === 'pdf' ? 'application/pdf' : '');
         const blobId = newId();
-        // Read fully first: a File is only a pointer to disk and may vanish later.
-        const blob = new Blob([await file.arrayBuffer()], { type: mime });
+        // Not read into memory here. Storage copies it piece by piece, and fails cleanly if it disappears meanwhile.
+        const blob = file.slice(0, file.size, mime);
+        const as = copies ? null : await findSame(blob);
+        if (as) { result.same.push({ file, as }); continue; }
         const isImage = kindOf({ kind: 'file', fileName: file.name, mime }) === 'image';
         const record = build('resources', {
           kind: 'file', name: file.name.replace(/\.[^.]+$/, '') || file.name, fileName: file.name, mime, size: file.size, blobId,
@@ -98,18 +122,17 @@ export async function addFiles(files: Iterable<File>, filing: Filing = {}, onPro
         result.failed.push({ name: file.name, reason: e instanceof Error && e.name === 'StorageError' ? e.message : 'It could not be read. Check that you still have access to it.' });
       }
     }
-    onProgress?.(i + 1, all.length);
   }
   return result;
 }
 
-export function addLink(url: string, name: string, filing: Filing & { description?: string } = {}): Resource | null {
+/** Null if it isn't a web address or couldn't be saved. */
+export async function addLink(url: string, name: string, filing: Filing & { description?: string } = {}): Promise<Resource | null> {
   const safe = safeUrl(url);
   if (!safe) return null;
   const record = build('resources', { kind: 'link', url: safe, name: name.trim() || new URL(safe).hostname.replace(/^www\./, ''), ...filing });
   const op: Op = { op: 'put', table: 'resources', value: record };
-  void commit([op]);
-  return record;
+  return commit([op]).then(() => record, () => null);
 }
 
 export const readFile = (r: Resource): Promise<Blob | null> => (r.blobId ? getAdapter().getBlob(r.blobId) : Promise.resolve(null));

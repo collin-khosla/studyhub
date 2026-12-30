@@ -1,7 +1,7 @@
 import { addDays, todayISO, weekday } from '../dates';
 import { TYPE } from '../schema';
 import { commit, useData } from '../store';
-import { TABLES, type Item, type Note, type Op, type RichDoc, type TableName } from '../types';
+import { TABLES, type Item, type Note, type Op, type RichDoc, type TableName, type Tables } from '../types';
 import { build } from './records';
 
 /** An example semester around today's date, so every view has something real to show. Removable in one step. */
@@ -42,15 +42,15 @@ export async function loadSample() {
   item({ typeId: TYPE.homework, title: 'Read pages 112 to 130', subjectId: S.his, end: d(0), size: 'S' });
   item({ typeId: TYPE.homework, title: 'Verb conjugation worksheet', subjectId: S.lang, end: d(-1), size: 'S' });
   item({ typeId: TYPE.project, title: 'Cold War podcast project', subjectId: S.his, start: d(0), end: d(17), size: 'L', description: 'Groups of three. Ten-minute episode plus sources.' });
-  const midterm = item({ typeId: TYPE.exam, title: 'Calculus midterm', subjectId: S.math, start: d(6), end: d(6), startTime: '09:00', endTime: '10:30', size: 'L' });
+  const midterm = item({ typeId: TYPE.exam, title: 'Calculus midterm', location: 'Science Hall 101', subjectId: S.math, start: d(6), end: d(6), startTime: '09:00', endTime: '10:30', size: 'L' });
   item({ typeId: TYPE.task, title: 'Return library books', size: 'S', end: d(4) });
   item({ typeId: TYPE.task, title: 'Ask about summer internship', size: 'S' });
   item({ typeId: TYPE.homework, title: 'Vocabulary practice', subjectId: S.lang, size: 'S', start: next(1), end: next(1), repeat: { freq: 'weekly', interval: 1, weekdays: [1, 3, 5], until: d(120) } });
-  item({ typeId: TYPE.event, title: 'Biology lecture', subjectId: S.sci, start: next(2), end: next(2), startTime: '10:00', endTime: '11:15', repeat: { freq: 'weekly', interval: 1, weekdays: [2, 4], until: d(120) } });
+  item({ typeId: TYPE.event, title: 'Biology lecture', location: 'Science Hall 204', subjectId: S.sci, start: next(2), end: next(2), startTime: '10:00', endTime: '11:15', repeat: { freq: 'weekly', interval: 1, weekdays: [2, 4], until: d(120) } });
   item({ typeId: TYPE.event, title: 'Calculus', subjectId: S.math, start: next(1), end: next(1), startTime: '09:00', endTime: '09:50', repeat: { freq: 'weekly', interval: 1, weekdays: [1, 3, 5], until: d(120) } });
-  item({ typeId: TYPE.activity, title: 'Orchestra rehearsal', start: next(3), end: next(3), startTime: '16:00', endTime: '18:00', repeat: { freq: 'weekly', interval: 1, weekdays: [3], until: d(120) } });
-  item({ typeId: TYPE.appointment, title: 'Dentist', start: d(2), end: d(2), startTime: '15:30', endTime: '16:15' });
-  item({ typeId: TYPE.event, title: 'Debate tournament', subjectId: S.eng, start: d(11), end: d(12) });
+  item({ typeId: TYPE.activity, title: 'Orchestra rehearsal', location: 'Music building, main stage', start: next(3), end: next(3), startTime: '16:00', endTime: '18:00', repeat: { freq: 'weekly', interval: 1, weekdays: [3], until: d(120) } });
+  item({ typeId: TYPE.appointment, title: 'Dentist', location: '18 Harbor Street, 2nd floor', start: d(2), end: d(2), startTime: '15:30', endTime: '16:15' });
+  item({ typeId: TYPE.event, title: 'Debate tournament', location: 'Civic Center', subjectId: S.eng, start: d(11), end: d(12) });
   for (const [title, subjectId, size, ago] of [['Limits worksheet', S.math, 'S', 1], ['Poetry response', S.eng, 'M', 2], ['Cell diagram', S.sci, 'M', 2], ['Treaty timeline', S.his, 'S', 4], ['Listening quiz prep', S.lang, 'S', 5], ['Problem set 6', S.math, 'M', 8], ['Chapter 3 summary', S.eng, 'S', 9], ['Osmosis lab', S.sci, 'L', 12]] as const)
     item({ typeId: TYPE.homework, title, subjectId, size, end: d(-ago), completedAt: Date.now() - ago * 86_400_000 }, ago + 4);
 
@@ -67,13 +67,21 @@ export async function loadSample() {
 }
 
 export const hasSample = (s: ReturnType<typeof useData.getState>) => TABLES.some((t) => Object.values(s[t]).some((r) => r.sample));
-/** Removes example records, except any that have been edited since: those are the person's own work now. */
-export const removeSample = () => {
+/** Examples that were opened and changed. Ticking something off doesn't count as making it your own. */
+const isOwn = (table: TableName, r: Tables[TableName]) => {
+  if (r.rev === 1) return false;
+  if (table !== 'items') return true;
+  const i = r as Item;
+  return i.rev > 1 + (i.completedAt ? 1 : 0) + Object.keys(i.done).length;
+};
+export const changedSample = () => { const s = useData.getState(); return TABLES.reduce((n, t) => n + Object.values(s[t]).filter((r) => r.sample && r.deletedAt === null && isOwn(t, r)).length, 0); };
+/** Removes example records. The ones that were changed can be kept as the person's own work. */
+export const removeSample = (keepChanged = true) => {
   const s = useData.getState();
   const ops: Op[] = [];
   for (const table of TABLES) for (const r of Object.values(s[table])) {
     if (!r.sample) continue;
-    if (r.rev === 1) ops.push({ op: 'purge', table, id: r.id });
+    if (!keepChanged || r.deletedAt !== null || !isOwn(table, r)) ops.push({ op: 'purge', table, id: r.id });
     else { const { sample: _, ...own } = r; ops.push({ op: 'put', table, value: own } as Op); }
   }
   return commit(ops);

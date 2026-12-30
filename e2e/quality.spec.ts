@@ -40,6 +40,26 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'All apps' }).click(); await audit(page, 'launcher'); await page.keyboard.press('Escape');
       await page.getByRole('button', { name: /Notifications/ }).click(); await audit(page, 'notifications');
     });
+    test('events, their details and their choices', async ({ page }) => {
+      await withSample(page); await go(page, 'Calendar');
+      await page.getByRole('button', { name: 'New', exact: true }).click(); await page.getByRole('menuitem', { name: 'Event' }).click();
+      await page.getByRole('dialog', { name: 'New event' }).getByLabel('Location', { exact: true }).fill('Library');
+      await audit(page, 'new event'); await page.keyboard.press('Escape'); await audit(page, 'discard?'); await page.getByRole('button', { name: 'Discard' }).click();
+      await page.getByRole('radio', { name: 'Agenda', exact: true }).click();
+      await page.locator('.ag-row', { hasText: 'Biology lecture' }).first().getByRole('button').first().click(); await audit(page, 'event details');
+    });
+    test('storage problems', async ({ page }) => {
+      await page.addInitScript(() => { const mode = sessionStorage.getItem('mode'); if (mode) IDBFactory.prototype.open = () => { throw new DOMException('x', mode); }; });
+      await page.goto('/');
+      for (const [mode, where] of [['UnknownError', 'cannot open'], ['SecurityError', 'nothing is saved']]) { await page.evaluate((m) => sessionStorage.setItem('mode', m), mode); await page.reload(); await expect(page.locator('.store-fail, .store-banner')).toBeVisible(); await audit(page, where); }
+    });
+    test('the import choices', async ({ page }) => {
+      await withSample(page); await settings(page, /Data and backup/);
+      const saved = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export backup' }).click(); const path = await (await saved).path();
+      const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Choose a backup' }).click(); await (await chooser).setFiles(path);
+      await page.getByRole('radio', { name: /Keep it and combine/ }).click(); await audit(page, 'combine');
+      await page.getByRole('radio', { name: /Replace it/ }).click(); await audit(page, 'replace');
+    });
   });
 }
 
@@ -47,6 +67,10 @@ test('accessibility on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await withSample(page);
   for (const app of ['calendar', 'todo', 'archive', 'notes', 'focus', 'insights', 'settings']) { await page.evaluate((a) => { location.hash = `#/${a}`; }, app); await audit(page, app); }
+  await page.evaluate(() => { location.hash = '#/calendar'; });
+  await page.getByRole('radio', { name: 'Agenda', exact: true }).click();
+  await page.locator('.ag-row', { hasText: 'Biology lecture' }).first().getByRole('button').first().click();
+  await audit(page, 'event sheet');
 });
 
 for (const [name, width, height] of [['phone', 375, 720], ['large phone', 430, 932], ['tablet', 820, 1180], ['laptop', 1180, 760], ['wide', 1920, 1080]] as const) {
