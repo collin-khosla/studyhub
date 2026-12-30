@@ -1,0 +1,140 @@
+/* Two materials, designed separately: Paper (light) is ballpoint and highlighter on
+   cool paper; Board (dark) is chalk on slate. Components only ever use these names. */
+:root {
+  --font-ui: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-note: var(--font-ui);
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  --t-xs: 0.75rem;
+  --t-sm: 0.8125rem;
+  --t-md: 0.875rem;
+  --t-lg: 1rem;
+  --t-xl: 1.25rem;
+  --t-2xl: 1.625rem;
+  --t-3xl: clamp(2.25rem, 1.6rem + 2.4vw, 3.5rem);
+
+  --r-xs: 5px;
+  --r-sm: 8px;
+  --r-md: 11px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+
+  --ctl: 34px;
+  --ctl-sm: 28px;
+  --row: 44px;
+  --pad: 20px;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.8, 0.4);
+  --dur-1: 130ms;
+  --dur-2: 220ms;
+  --dur-3: 520ms;
+
+  --desk: #e3e8e6;
+  --desk-line: #d3dbd8;
+  --sheet: #fcfdfc;
+  --surface: #ffffff;
+  --well: #f1f4f3;
+  --hover: rgb(23 32 29 / 5%);
+  --press: rgb(23 32 29 / 9%);
+  --line: #e0e6e3;
+  --line-strong: #c4cdc9;
+  --ctl-line: #8b9792;
+  --ink: #17201d;
+  --ink-2: #46524d;
+  --ink-3: #64706b;
+  --mark: #ffe66b;
+  --on-mark: #17201d;
+  --alert: #b3281a;
+  --alert-soft: #fbe9e6;
+  --warn: #8a5300;
+  --warn-soft: #fcf0d9;
+  --good: #146c46;
+  --good-soft: #e2f3ea;
+  --scrim: rgb(23 32 29 / 32%);
+  --shadow-1: 0 1px 2px rgb(23 32 29 / 7%);
+  --shadow-2: 0 1px 2px rgb(23 32 29 / 6%), 0 6px 20px -6px rgb(23 32 29 / 14%);
+  --shadow-3: 0 2px 6px rgb(23 32 29 / 8%), 0 24px 60px -12px rgb(23 32 29 / 30%);
+
+  --accent-raw: #2f55d4;
+  --accent: oklch(from var(--accent-raw) min(l, 0.55) c h);
+  --accent-hover: oklch(from var(--accent-raw) min(calc(l - 0.05), 0.49) c h);
+  --accent-ink: oklch(from var(--accent-raw) min(l, 0.47) c h);
+  --accent-soft: color-mix(in oklab, var(--accent-raw) 11%, var(--sheet));
+  --accent-line: color-mix(in oklab, var(--accent-raw) 40%, var(--sheet));
+  --on-accent: #ffffff;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --desk: #0e1412;
+  --desk-line: #1b2421;
+  --sheet: #18211e;
+  --surface: #1f2a26;
+  --well: #131b18;
+  --hover: rgb(226 240 233 / 6%);
+  --press: rgb(226 240 233 / 11%);
+  --line: #2a3632;
+  --line-strong: #3d4b46;
+  --ctl-line: #788882;
+  --ink: #e8efec;
+  --ink-2: #b4c0bb;
+  --ink-3: #92a09a;
+  --mark: #e7cf55;
+  --on-mark: #171a0c;
+  --alert: #ff9d8f;
+  --alert-soft: #3a201c;
+  --warn: #f1c06a;
+  --warn-soft: #352a16;
+  --good: #7fd6a9;
+  --good-soft: #183327;
+  --scrim: rgb(4 8 6 / 62%);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -6px rgb(0 0 0 / 45%);
+  --shadow-3: 0 0 0 1px rgb(226 240 233 / 7%), 0 28px 70px -12px rgb(0 0 0 / 75%);
+
+  --accent: oklch(from var(--accent-raw) 0.77 calc(c * 0.72) h);
+  --accent-hover: oklch(from var(--accent-raw) 0.83 calc(c * 0.62) h);
+  --accent-ink: oklch(from var(--accent-raw) 0.83 calc(c * 0.6) h);
+  --accent-soft: color-mix(in oklab, var(--accent-raw) 26%, var(--sheet));
+  --accent-line: color-mix(in oklab, var(--accent) 45%, var(--sheet));
+  --on-accent: #0f1613;
+  color-scheme: dark;
+}
+
+:root[data-density='compact'] { --ctl: 30px; --ctl-sm: 25px; --row: 36px; --pad: 14px; }
+:root[data-density='roomy'] { --ctl: 39px; --ctl-sm: 32px; --row: 54px; --pad: 26px; }
+@media (pointer: coarse) {
+  :root { --ctl: 42px; --ctl-sm: 36px; --row: 52px; }
+}
+
+:root[data-font='atkinson'] { --font-ui: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif; }
+:root[data-font='lexend'] { --font-ui: 'Lexend Variable', system-ui, sans-serif; }
+:root[data-font='system'] { --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+:root[data-note-font='serif'] { --font-note: 'Literata Variable', Georgia, serif; }
+:root[data-note-font='mono'] { --font-note: var(--font-mono); }
+
+/* Any element given --c (a subject, type or app colour) gets readable derivatives in both themes. */
+.tone {
+  --c-ink: oklch(from var(--c) min(l, 0.45) c h);
+  --c-solid: oklch(from var(--c) min(l, 0.56) c h);
+  --c-soft: color-mix(in oklab, var(--c) 12%, var(--sheet));
+  --c-line: color-mix(in oklab, var(--c) 38%, var(--sheet));
+  --on-c: #ffffff;
+}
+[data-theme='dark'] .tone {
+  --c-ink: oklch(from var(--c) 0.86 calc(c * 0.6) h);
+  --c-solid: oklch(from var(--c) 0.75 calc(c * 0.8) h);
+  --c-soft: color-mix(in oklab, var(--c) 27%, var(--sheet));
+  --c-line: color-mix(in oklab, var(--c) 62%, var(--sheet));
+  --on-c: #0f1613;
+}
+
+:root[data-motion='reduced'] { --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; }
+:root[data-motion='reduced'] *, :root[data-motion='reduced'] *::before, :root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}

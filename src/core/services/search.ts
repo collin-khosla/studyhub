@@ -1,0 +1,80 @@
+import type { useData } from '../store';
+import type { ID, TableName } from '../types';
+
+export interface SearchHit {
+  key: string;
+  table: Extract<TableName, 'items' | 'notes' | 'resources' | 'subjects' | 'folders'>;
+  id: ID;
+  /** What the person would call it: Assignment, Note, PDF, Link… */
+  label: string;
+  isTask: boolean;
+  title: string;
+  detail: string;
+  color: string | null;
+  score: number;
+  updatedAt: number;
+}
+
+const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** Title matches beat metadata, which beats body text. Every word must match somewhere. */
+const scoreOf = (words: string[], title: string, meta: string, body: string): number => {
+  let total = 0;
+  const t = fold(title), m = fold(meta), b = fold(body);
+  for (const w of words) {
+    const at = t.indexOf(w);
+    if (at === 0) total += 12;
+    else if (at > 0) total += /\W/.test(t[at - 1]) ? 9 : 5;
+    else if (m.includes(w)) total += 4;
+    else if (b.includes(w)) total += 2;
+    else return 0;
+  }
+  return total;
+};
+
+const excerpt = (text: string, word: string) => {
+  const at = fold(text).indexOf(word);
+  if (at < 0) return '';
+  const from = Math.max(0, at - 30);
+  return `${from > 0 ? '…' : ''}${text.slice(from, at + 70).replace(/\s+/g, ' ').trim()}…`;
+};
+
+type State = Pick<ReturnType<typeof useData.getState>, 'items' | 'notes' | 'resources' | 'subjects' | 'folders' | 'itemTypes' | 'categories'>;
+
+export function search(state: State, query: string, limit = 40): SearchHit[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const hits: SearchHit[] = [];
+  const subject = (id: ID | null) => {
+    const s = id ? state.subjects[id] : undefined;
+    return s && s.deletedAt === null ? s : undefined;
+  };
+  const add = (h: Omit<SearchHit, 'key'>) => { if (h.score > 0) hits.push({ ...h, key: `${h.table}/${h.id}` }); };
+
+  for (const i of Object.values(state.items)) {
+    if (i.deletedAt !== null) continue;
+    const s = subject(i.subjectId);
+    const type = state.itemTypes[i.typeId];
+    const body = [i.description, i.notes, ...i.steps.map((x) => x.text), ...i.links.map((l) => `${l.label} ${l.url}`)].join(' ');
+    const open = i.completedAt === null;
+    const score = scoreOf(words, i.title, `${type?.name ?? ''} ${s?.name ?? ''} ${i.tags.join(' ')}`, body);
+    add({ table: 'items', id: i.id, label: type?.name ?? 'Task', isTask: type?.tracksCompletion ?? true, title: i.title, detail: [s?.name, excerpt(body, words[0])].filter(Boolean).join(' · '), color: s?.color ?? type?.color ?? null, score: score && score + (open ? 1 : 0), updatedAt: i.updatedAt });
+  }
+  for (const n of Object.values(state.notes)) {
+    if (n.deletedAt !== null) continue;
+    const s = subject(n.subjectId);
+    add({ table: 'notes', id: n.id, label: 'Note', isTask: false, title: n.title || 'Untitled note', detail: [s?.name, (excerpt(n.text, words[0]) || n.text.slice(0, 80)).replace(/\s*\n\s*/g, ' · ')].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, n.title, `note ${s?.name ?? ''} ${n.topic} ${state.categories[n.categoryId ?? '']?.name ?? ''} ${n.tags.join(' ')}`, n.text), updatedAt: n.updatedAt });
+  }
+  for (const r of Object.values(state.resources)) {
+    if (r.deletedAt !== null) continue;
+    const s = subject(r.subjectId);
+    const label = r.kind === 'link' ? 'Link' : (r.fileName.split('.').pop() ?? 'File').toUpperCase().slice(0, 5);
+    add({ table: 'resources', id: r.id, label, isTask: false, title: r.name, detail: [s?.name, r.description || r.url || r.fileName].filter(Boolean).join(' · '), color: s?.color ?? null, score: scoreOf(words, r.name, `${label} ${r.kind} ${s?.name ?? ''} ${r.topic} ${state.folders[r.folderId ?? '']?.name ?? ''} ${state.categories[r.categoryId ?? '']?.name ?? ''} ${r.tags.join(' ')}`, `${r.description} ${r.url} ${r.fileName}`), updatedAt: r.updatedAt });
+  }
+  for (const s of Object.values(state.subjects)) if (s.deletedAt === null)
+    add({ table: 'subjects', id: s.id, label: 'Subject', isTask: false, title: s.name, detail: s.teacher, color: s.color, score: scoreOf(words, s.name, `${s.teacher} ${s.room}`, ''), updatedAt: s.updatedAt });
+  for (const f of Object.values(state.folders)) if (f.deletedAt === null)
+    add({ table: 'folders', id: f.id, label: f.kind[0].toUpperCase() + f.kind.slice(1), isTask: false, title: f.name, detail: subject(f.subjectId)?.name ?? '', color: subject(f.subjectId)?.color ?? null, score: scoreOf(words, f.name, subject(f.subjectId)?.name ?? '', ''), updatedAt: f.updatedAt });
+
+  return hits.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt).slice(0, limit);
+}

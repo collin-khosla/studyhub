@@ -1,0 +1,37 @@
+import { create } from 'zustand';
+import type { AppId } from '../preferences';
+import type { ID, ISODate } from '../types';
+
+/** Where the person left off in each app. Survives refreshes; separate from preferences and never exported. */
+export interface Session {
+  lastApp: AppId;
+  calendar: { view: 'month' | 'week' | 'day' | 'agenda' | null; date: ISODate | null; side: boolean; hidden: string[] };
+  todo: { selected: string | null; subjects: string[]; types: string[]; sizes: string[] };
+  notes: { noteId: ID | null; scope: string; sort: 'edited' | 'created' | 'title'; pane: 'list' | 'note' };
+  archive: { scope: string; view: 'folders' | 'grid' | 'list'; sort: 'newest' | 'name' | 'size' | 'type'; kind: string | null };
+  settings: { section: string };
+}
+const DEFAULT: Session = {
+  lastApp: 'calendar',
+  calendar: { view: null, date: null, side: true, hidden: [] },
+  todo: { selected: null, subjects: [], types: [], sizes: [] },
+  notes: { noteId: null, scope: 'all', sort: 'edited', pane: 'list' },
+  archive: { scope: 'all', view: 'folders', sort: 'newest', kind: null },
+  settings: { section: 'appearance' },
+};
+const KEY = 'studyhub.session';
+const load = (): Session => {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Session>;
+    return Object.fromEntries(Object.entries(DEFAULT).map(([k, d]) => {
+      const v = s[k as keyof Session];
+      return [k, typeof d === 'object' ? { ...d, ...(typeof v === 'object' ? v : {}) } : (v ?? d)];
+    })) as unknown as Session;
+  } catch { return DEFAULT; }
+};
+export const useSession = create<Session>()(() => ({ ...load(), calendar: { ...load().calendar, date: null } }));
+useSession.subscribe((s) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* Not essential. */ } });
+
+type AppSection = Exclude<keyof Session, 'lastApp'>;
+export const setSession = <K extends AppSection>(key: K, patch: Partial<Session[K]>) =>
+  useSession.setState((s) => ({ [key]: { ...s[key], ...patch } }) as Partial<Session>);

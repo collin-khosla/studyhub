@@ -1,0 +1,134 @@
+import { Tooltip } from 'radix-ui';
+import { useEffect } from 'react';
+import { prefs, usePrefs } from '@/core/preferences';
+import { chime, PHASE_LABEL, syncLengths, tickTimer } from '@/core/state/focusTimer';
+import { useData } from '@/core/store';
+import { ItemEditorHost } from '@/features/ItemEditor';
+import { newAssignment } from '@/features/itemActions';
+import { PickerHost } from '@/features/picker';
+import { ResourcePreviewHost } from '@/features/ResourcePreview';
+import { Home } from '@/home/Home';
+import { APPS } from '@/shell/apps';
+import { useNotices } from '@/shell/notices';
+import { OverlayHosts } from '@/shell/Overlays';
+import { SearchPaletteHost } from '@/shell/SearchPalette';
+import { goHome, openApp, setOverlay, useShell } from '@/shell/shellStore';
+import { UpdatePrompt } from '@/shell/pwa';
+import { Workspace } from '@/shell/Workspace';
+import { ConfirmHost, Spinner, toast, ToastHost } from '@/ui';
+
+const systemNotify = (title: string, body: string) => {
+  if (!prefs().notifications.system || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  void navigator.serviceWorker?.getRegistration().then(async (r) => { if (r) await r.showNotification(title, { body, icon: '/icon-192.png' }); else new Notification(title, { body }); }).catch(() => {});
+};
+
+/** Mirrors appearance preferences onto <html>, where the design tokens read them. */
+function useAppearance() {
+  const a = usePrefs((p) => p.appearance);
+  useEffect(() => {
+    const root = document.documentElement;
+    const dark = matchMedia('(prefers-color-scheme: dark)');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => {
+      root.dataset.theme = a.theme === 'system' ? (dark.matches ? 'dark' : 'light') : a.theme;
+      root.dataset.motion = a.motion === 'system' ? (calm.matches ? 'reduced' : 'full') : a.motion;
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--desk').trim());
+    };
+    root.dataset.density = a.density;
+    root.dataset.font = a.font;
+    root.dataset.noteFont = a.noteFont;
+    root.dataset.backdrop = a.backdrop;
+    root.style.setProperty('--accent-raw', a.accent);
+    root.style.setProperty('--text-scale', String(a.textScale));
+    apply();
+    dark.addEventListener('change', apply);
+    calm.addEventListener('change', apply);
+    return () => { dark.removeEventListener('change', apply); calm.removeEventListener('change', apply); };
+  }, [a]);
+}
+
+function useShortcuts() {
+  useEffect(() => {
+    let goUntil = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const s = useShell.getState();
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (!s.unlocked) return;
+        e.preventDefault();
+        return setOverlay(s.overlay === 'search' ? null : 'search');
+      }
+      const t = e.target as HTMLElement;
+      if (!prefs().workspace.singleKeys || s.askPin || !s.unlocked || e.metaKey || e.ctrlKey || e.altKey || t.closest('input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox]')) return;
+      const k = e.key.toLowerCase();
+      if (Date.now() < goUntil) {
+        goUntil = 0;
+        delete document.body.dataset.goto;
+        const app = Object.values(APPS).find((a) => a.key === k);
+        if (app) { e.preventDefault(); openApp(app.id); }
+        else if (k === 'h') { e.preventDefault(); goHome(); }
+        return;
+      }
+      if (k === 'g') {
+        goUntil = Date.now() + 1200;
+        document.body.dataset.goto = '1';
+        setTimeout(() => { delete document.body.dataset.goto; }, 1200);
+      } else if (k === 'q') { e.preventDefault(); setOverlay('capture'); }
+      else if (k === 'n') { e.preventDefault(); newAssignment(); }
+      else if (k === '?') setOverlay('shortcuts');
+    };
+    // Capture phase, so "G then C" wins over an app's own single-key shortcuts.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+}
+
+function useTimerEngine() {
+  const focus = usePrefs((p) => p.focus);
+  useEffect(syncLengths, [focus]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const done = tickTimer();
+      if (!done) return;
+      if (prefs().focus.chime) chime();
+      const text = done === 'work' ? 'Focus session complete. Time for a break.' : `${PHASE_LABEL[done]} is over. Ready when you are.`;
+      toast(text, { action: { label: 'Open Focus', run: () => openApp('focus') } });
+      systemNotify('StudyHub', text);
+    }, 500);
+    return () => clearInterval(t);
+  }, []);
+}
+
+const announced = new Set<string>();
+function EventReminders() {
+  const notices = useNotices();
+  const lead = usePrefs((p) => p.notifications.lead);
+  useEffect(() => {
+    for (const n of notices) if (n.startsIn !== undefined && n.startsIn <= lead && !announced.has(n.id)) { announced.add(n.id); systemNotify(n.title, n.detail); }
+  }, [notices, lead]);
+  return null;
+}
+
+export function App() {
+  const stage = useShell((s) => s.stage);
+  const entering = useShell((s) => s.entering);
+  const ready = useData((s) => s.status === 'ready');
+  useAppearance();
+  useShortcuts();
+  useTimerEngine();
+  if (!ready) return <Spinner />;
+  return (
+    <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
+      {stage === 'workspace' && <Workspace />}
+      {(stage === 'home' || entering) && <Home leaving={entering} />}
+      <SearchPaletteHost />
+      <OverlayHosts />
+      <ItemEditorHost />
+      <ResourcePreviewHost />
+      <PickerHost />
+      <ConfirmHost />
+      <EventReminders />
+      <UpdatePrompt />
+      <ToastHost />
+    </Tooltip.Provider>
+  );
+}
