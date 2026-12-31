@@ -71,12 +71,12 @@ function Capture() {
 }
 
 const KEYS: [string, [string, string][]][] = [
-  ['Anywhere', [[`${MOD} K`, 'Search everything'], ['Q', 'Quick capture'], ['N', 'New assignment'], ['?', 'Show this list'], ['Esc', 'Close what’s open']]],
+  ['Anywhere', [[`${MOD} K`, 'Search everything'], ['Q', 'Quick capture'], ['N', 'New assignment'], ['P', 'New appointment'], ['E', 'New event'], ['?', 'Show this list'], ['Esc', 'Close what’s open']]],
   ['Go to an app', [['G C', 'Calendar'], ['G T', 'To-Do'], ['G A', 'Course Archive'], ['G N', 'MyNotes'], ['G F', 'Focus'], ['G I', 'Insights'], ['G S', 'Settings'], ['G H', 'Home']]],
   ['Calendar', [['T', 'Jump to today'], ['← →', 'Previous or next'], ['M W D A', 'Switch view']]],
 ];
-const Shortcuts = () => (
-  <div className="dialog-body shortcuts">
+export const ShortcutList = () => (
+  <div className="shortcuts">
     {KEYS.map(([group, rows]) => (
       <section key={group}><h3>{group}</h3><dl>{rows.map(([k, what]) => <div key={k}><dt>{k.split(' ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></section>
     ))}
@@ -90,7 +90,7 @@ export function OverlayHosts() {
     <>
       <Dialog open={overlay === 'launcher'} onClose={close} title="Apps" width={760}><div className="dialog-body"><Launcher /></div></Dialog>
       <Dialog open={overlay === 'capture'} onClose={close} title="Quick capture" width={580}><Capture /></Dialog>
-      <Dialog open={overlay === 'shortcuts'} onClose={close} title="Keyboard shortcuts" width={620}><Shortcuts /></Dialog>
+      <Dialog open={overlay === 'shortcuts'} onClose={close} title="Keyboard shortcuts" width={620}><div className="dialog-body"><ShortcutList /></div></Dialog>
       <Dialog open={overlay === 'examline'} onClose={close} width={430} className="examline" title="Oops! Exam Line is still under construction."
         description="Your personal AI-powered examination planner is currently being developed. Check back in a future update!"
         footer={<Button variant="primary" onClick={close}>Got it</Button>}>

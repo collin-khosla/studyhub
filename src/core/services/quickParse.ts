@@ -1,10 +1,13 @@
-import { addDays, addMonths, parseTime, toMinutes, fromMinutes, weekday } from '../dates';
-import { TYPE } from '../schema';
+import { addDays, addMonths, parseTime, toMinutes, weekday } from '../dates';
+import { MAX_LOCATION, TYPE } from '../schema';
 import type { ISODate, Item, Size, Subject, TimeHM } from '../types';
+import { endAfter } from './schedule';
 
 /** "Lab report due fri 5pm large #science" -> a structured draft. Unrecognised words stay in the title. */
 export interface ParsedEntry {
   title: string;
+  /** Only for something that runs past midnight. Otherwise it is all on the day it ends. */
+  start: ISODate | null;
   end: ISODate | null;
   startTime: TimeHM | null;
   endTime: TimeHM | null;
@@ -12,6 +15,7 @@ export interface ParsedEntry {
   priority: Item['priority'];
   subjectId: string | null;
   typeId: string | null;
+  location: string;
   tags: string[];
 }
 
@@ -32,7 +36,7 @@ const upcoming = (month: number, day: number, today: ISODate): ISODate | null =>
 };
 
 export function quickParse(input: string, today: ISODate, subjects: Subject[]): ParsedEntry {
-  const out: ParsedEntry = { title: '', end: null, startTime: null, endTime: null, size: null, priority: 'auto', subjectId: null, typeId: null, tags: [] };
+  const out: ParsedEntry = { title: '', start: null, end: null, startTime: null, endTime: null, size: null, priority: 'auto', subjectId: null, typeId: null, location: '', tags: [] };
   let text = ` ${input} `;
   const take = (re: RegExp, apply: (m: RegExpMatchArray) => boolean) => {
     const m = text.match(re);
@@ -72,42 +76,63 @@ export function quickParse(input: string, today: ISODate, subjects: Subject[]): 
   ];
   for (const [re, resolve] of tries) if (!out.end) take(re, (m) => setDate(resolve(m)));
 
-  take(/\s(?:from |at )?(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)(?=\s)/i, (m) => {
+  take(/\s(?:from |at |@ ?)?(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)(?=\s)/i, (m) => {
     const end = parseTime(m[3] + m[4]);
     let start = parseTime(m[1] + (m[2] ?? m[4]));
-    if (start && end && !m[2] && toMinutes(start) > toMinutes(end)) start = parseTime(m[1] + 'am');
+    // "11-1pm" starts in the morning, and "11-1am" the night before.
+    if (start && end && !m[2] && toMinutes(start) > toMinutes(end)) start = parseTime(m[1] + (/pm/i.test(m[4]) ? 'am' : 'pm'));
     if (!start || !end) return false;
     out.startTime = start;
     out.endTime = end;
     return true;
   });
   if (!out.startTime)
-    take(/\s(?:at |by )?(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?=\s)/i, (m) => {
+    take(/\s(?:at |by |@ ?)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?=\s)/i, (m) => {
       const t = parseTime(m[1]);
       if (t) out.endTime = t;
       return !!t;
     });
   if ((out.startTime || out.endTime) && !out.end) out.end = today;
+  // With a time to start from, "for 45 min" says when it ends. Without one it is just part of the title.
+  if (!out.startTime && out.endTime && out.end)
+    take(/\sfor (\d{1,3}(?:\.\d)?|an?) ?(minutes?|mins?|m|hours?|hrs?|h)(?=\s)/i, (m) => {
+      const n = /^a/i.test(m[1]) ? 1 : Number(m[1]);
+      const minutes = Math.round(/^h/i.test(m[2]) ? n * 60 : n);
+      if (minutes < 1 || minutes >= 1440) return false;
+      out.startTime = out.endTime;
+      Object.assign(out, past(out.end!, out.startTime!, minutes));
+      return true;
+    });
+  else if (out.startTime && out.endTime && out.end && toMinutes(out.endTime) <= toMinutes(out.startTime)) { out.start = out.end; out.end = addDays(out.end, 1); }
 
   // Sizes only count with a ~ or at the very end, so "Large numbers worksheet" keeps its title.
   take(/\s~(small|medium|large|big|quick|s|m|l)(?=\s)/i, (m) => ((out.size = SIZES[m[1].toLowerCase()]), true));
   if (!out.size) take(/\s(small|medium|large)\s*$/i, (m) => ((out.size = SIZES[m[1].toLowerCase()]), true));
 
+  // What follows "@ " is a place, once dates and times are out of the way.
+  take(/\s@\s+([^@]+?)\s*$/, (m) => ((out.location = m[1].replace(/\s+/g, ' ').slice(0, MAX_LOCATION)), true));
+
   out.title = text.replace(/\s+/g, ' ').trim().replace(/[\s,–-]+$/, '').replace(/\s(due|by|on|at)$/i, '');
   const lower = ` ${out.title.toLowerCase()} `;
   if (!out.subjectId) out.subjectId = subjects.find((s) => s.name !== 'Other' && lower.includes(` ${s.name.toLowerCase()} `))?.id ?? null;
-  if (/\b(exam|midterm|final|test|quiz)\b/.test(lower) && !/\b(study|revise|review|prep)\b/.test(lower)) out.typeId = TYPE.exam;
+  if (/\b(appointment|appt|dentist|orthodontist|optometrist|check-?up|eye exam|haircut)\b/.test(lower)) out.typeId = TYPE.appointment;
+  else if (/\b(exam|midterm|final|test|quiz)\b/.test(lower) && !/\b(study|revise|review|prep)\b/.test(lower)) out.typeId = TYPE.exam;
   else if (/\b(homework|hw)\b/.test(lower)) out.typeId = TYPE.homework;
   else if (/\bproject\b/.test(lower)) out.typeId = TYPE.project;
   else if (/\b(essay|report|assignment|worksheet|problem set|lab)\b/.test(lower)) out.typeId = TYPE.assignment;
   else if (/\b(practice|rehearsal|club|game|training)\b/.test(lower)) out.typeId = TYPE.activity;
-  else if (/\b(dentist|doctor|appointment)\b/.test(lower)) out.typeId = TYPE.appointment;
+  else if (/\b(doctor|therapist|therapy|physio|counsel+or)\b/.test(lower)) out.typeId = TYPE.appointment;
   else if (out.startTime) out.typeId = TYPE.event;
   return out;
 }
 
-/** A single clock time is a due time for tasks but a start time for events. */
-export const entryTimes = (p: ParsedEntry, isTask: boolean) =>
-  isTask || p.startTime || !p.endTime
-    ? { startTime: p.startTime, endTime: p.endTime }
-    : { startTime: p.endTime, endTime: fromMinutes(toMinutes(p.endTime) + 60) };
+/** When something that starts then is over. The start date is only named when that is the next day. */
+const past = (date: ISODate, startTime: TimeHM, minutes: number) => {
+  const e = endAfter(date, startTime, minutes);
+  return { start: e.end === date ? null : date, ...e };
+};
+/** A single clock time is a due time for tasks but a start time for events, which then last as long as is usual for them. */
+export const entryTimes = (p: ParsedEntry, isTask: boolean, usual = 60): Pick<ParsedEntry, 'start' | 'end' | 'startTime' | 'endTime'> => {
+  const { start, end, startTime, endTime } = p;
+  return isTask || startTime || !endTime || !end ? { start, end, startTime, endTime } : { startTime: endTime, ...past(end, endTime, usual) };
+};

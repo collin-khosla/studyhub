@@ -34,4 +34,12 @@ describe('quickParse', () => {
     expect(p('Buy folder #supplies')).toMatchObject({ title: 'Buy folder', tags: ['supplies'], subjectId: null });
   });
   it('rejects impossible dates', () => expect(p('Thing feb 31').end).toBeNull());
+  it('reads appointments, with a length and a place', () => {
+    expect(p('Dentist thu 3pm for 45 min @ Elm Street 12')).toMatchObject({ title: 'Dentist', typeId: TYPE.appointment, end: '2026-12-31', startTime: '15:00', endTime: '15:45', location: 'Elm Street 12' });
+    expect(p('Doctor appointment tomorrow 9:30-10am')).toMatchObject({ typeId: TYPE.appointment, end: '2026-12-30', startTime: '09:30', endTime: '10:00' });
+  });
+  it('carries a late one into the next day', () => {
+    expect(p('Shift today 11pm-1am')).toMatchObject({ start: today, end: '2026-12-30', startTime: '23:00', endTime: '01:00' });
+  });
+  it('leaves an address in a title alone', () => expect(p('Email sam@school.edu')).toMatchObject({ title: 'Email sam@school.edu', location: '' }));
 });

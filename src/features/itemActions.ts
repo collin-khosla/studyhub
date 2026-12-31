@@ -1,8 +1,9 @@
-import { addDays, diffDays, fmt } from '@/core/dates';
+import { addDays, diffDays, fmt, toMinutes } from '@/core/dates';
 import { prefs } from '@/core/preferences';
 import { TYPE } from '@/core/schema';
 import { create, detach, endBefore, restore, seriesDates, setDone, skipOccurrence, splitSeries, trash, update } from '@/core/services/records';
 import { anchorOf } from '@/core/services/recurrence';
+import { endAfter } from '@/core/services/schedule';
 import { useNow } from '@/core/state/now';
 import { get } from '@/core/store';
 import type { ID, ISODate, Item, TableName } from '@/core/types';
@@ -20,6 +21,12 @@ export const newAssignment = () => {
 };
 export const newTask = () => newItem({ typeId: TYPE.task, size: prefs().todo.defaultSize });
 export const newEvent = () => { const { today } = useNow.getState(); newItem({ typeId: TYPE.event, start: today, end: today }); };
+/** Starts at the next full hour, or at nine on another day, for as long as appointments usually take. */
+export const newAppointment = (date?: ISODate) => {
+  const { today, time } = useNow.getState();
+  const from = date && date !== today ? { end: date, endTime: '09:00' } : endAfter(today, '00:00', (Math.floor(toMinutes(time) / 60) + 1) * 60);
+  newItem({ typeId: TYPE.appointment, start: from.end, startTime: from.endTime, ...endAfter(from.end, from.endTime, prefs().calendar.appointmentLength) });
+};
 export const newNote = (draft: Parameters<typeof create<'notes'>>[1] = {}, beside = false) => { const n = create('notes', draft); openNote(n.id, beside); return n; };
 
 export const toggleDone = (item: Item, done: boolean, occurrence: ISODate | null = null) => {
@@ -86,7 +93,7 @@ export async function saveItem(item: Item, patch: Partial<Item>, occurrence: ISO
 export const moveItem = (item: Item, occurrence: ISODate | null, patch: Pick<Partial<Item>, 'start' | 'end' | 'startTime' | 'endTime'>) => {
   const before = { start: item.start, end: item.end, startTime: item.startTime, endTime: item.endTime };
   return saveItem(item, patch, item.repeat ? occurrence : null).then((ok) => {
-    if (ok && !item.repeat) toast(`Moved “${item.title}”`, { action: { label: 'Undo', run: () => void update('items', item.id, before) } });
+    if (ok) toast(`Moved “${item.title}”`, item.repeat ? {} : { action: { label: 'Undo', run: () => void update('items', item.id, before) } });
     return ok;
   });
 };

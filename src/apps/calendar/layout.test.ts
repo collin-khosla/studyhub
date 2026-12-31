@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { build } from '@/core/services/records';
 import type { Occurrence } from '@/core/services/recurrence';
-import { hiddenPerDay, layoutDay, layoutRow } from './layout';
+import { hiddenPerDay, inColumn, isTimed, layoutDay, layoutRow } from './layout';
 
 const occ = (title: string, start: string, end = start, startTime: string | null = null, endTime: string | null = null): Occurrence =>
   ({ key: title, item: build('items', { title, start, end, startTime, endTime }), date: start, start, end, done: false });
@@ -32,4 +32,18 @@ describe('layoutDay', () => {
     expect(b.map((x) => x.left)).toEqual([0, 0.5, 0]);
   });
   it('gives items without an end time an hour', () => expect(layoutDay([occ('a', 'x', 'x', '12:00')])[0].height).toBeCloseTo(1 / 24));
+  it('lets an item use the room beside it when nothing else is there', () => {
+    const b = layoutDay([occ('a', 'x', 'x', '09:00', '12:00'), occ('b', 'x', 'x', '09:00', '10:00'), occ('c', 'x', 'x', '09:30', '10:00'), occ('d', 'x', 'x', '11:00', '12:00')]);
+    const at = Object.fromEntries(b.map((x) => [x.occ.key, x]));
+    expect(at.a.width).toBeCloseTo(1 / 3);
+    expect([at.d.left, at.d.width].map((n) => Number(n.toFixed(3)))).toEqual([0.333, 0.667]);
+  });
+  it('splits something that runs past midnight between its two days', () => {
+    const late = occ('late', '2026-12-28', '2026-12-29', '23:00', '01:00');
+    expect(isTimed(late)).toBe(true);
+    expect(['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'].map((d) => inColumn(late, d))).toEqual([false, true, true, false]);
+    expect(layoutDay([late], '2026-12-28')[0]).toMatchObject({ top: 23 / 24, height: 1 / 24 });
+    expect(layoutDay([late], '2026-12-29')[0]).toMatchObject({ top: 0, height: 1 / 24 });
+    expect(inColumn(occ('until midnight', '2026-12-28', '2026-12-29', '23:00', '00:00'), '2026-12-29')).toBe(false);
+  });
 });

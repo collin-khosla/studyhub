@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { addDays, addMonths, dayOfMonth, fmt, isoWeek, monthOf, range, startOfMonth, startOfWeek, weekday } from '@/core/dates';
 import { usePrefs } from '@/core/preferences';
 import type { Occurrence } from '@/core/services/recurrence';
+import { useFlags } from '@/core/state/flags';
 import { useNow } from '@/core/state/now';
 import type { ISODate } from '@/core/types';
 import { cx, Popover, tone } from '@/ui';
@@ -23,6 +24,7 @@ export function MonthView({ date, actions, compact, onPick }: { date: ISODate; a
   const drag = useCalendarDrag(actions);
   const shown = drag.applied(occs);
   const color = useColor();
+  const shading = useFlags((f) => f.busyShading);
   const [grid, size] = useSize<HTMLDivElement>();
   // One tab stop for the days, moved with the arrow keys, as in any calendar grid.
   const [cursor, setCursor] = useState(date);
@@ -64,7 +66,7 @@ export function MonthView({ date, actions, compact, onPick }: { date: ISODate; a
                 const list = onDay(occs, d);
                 const inSweep = drag.sweep && d >= drag.sweep.start && d <= drag.sweep.end;
                 return (
-                  <div key={d} data-day={d} className={cx('day', monthOf(d) !== monthOf(date) && 'out', d === today && 'today', inSweep && 'swept', compact && d === date && 'picked')}
+                  <div key={d} data-day={d} data-busy={shading && list.length ? Math.min(4, Math.ceil(list.length / 2)) : undefined} className={cx('day', monthOf(d) !== monthOf(date) && 'out', d === today && 'today', inSweep && 'swept', compact && d === date && 'picked')}
                     onPointerDown={(e) => !compact && drag.sweepDays(e, d)}
                     onClick={(e) => { if (compact) onPick(d); else if (!drag.wasDrag()) actions.create({ start: d, end: d }, e.currentTarget); }}>
                     <button type="button" className="day-num num" data-num={d} tabIndex={d === stop ? 0 : -1} aria-current={d === today ? 'date' : undefined} aria-label={`${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${list.length} item${list.length === 1 ? '' : 's'}`}

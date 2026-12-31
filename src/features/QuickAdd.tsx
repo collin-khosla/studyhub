@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, CornerDownLeft, Flag, Plus } from 'lucide-react';
+import { CalendarDays, Clock, CornerDownLeft, Flag, MapPin, Plus } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { dueLabel, SIZE_LABEL } from '@/core/services/priority';
 import { fmtTime } from '@/core/dates';
@@ -9,15 +9,15 @@ import { createSaved } from '@/core/services/records';
 import { useNow } from '@/core/state/now';
 import { get, useRecord, useSubjects } from '@/core/store';
 import type { ID, Item } from '@/core/types';
-import { Button, cx, SizeGlyph, SubjectChip } from '@/ui';
+import { Button, cx, SizeGlyph, SubjectChip, TypeGlyph } from '@/ui';
 import { isScheduled, isTaskType } from './itemActions';
 
 export const draftFrom = (p: ParsedEntry, fallback: ID, subjectId: ID | null): Partial<Item> => {
   const typeId = p.typeId ?? fallback;
   const task = isTaskType(typeId);
   return {
-    title: p.title, typeId, end: p.end, subjectId: p.subjectId ?? subjectId, priority: p.priority, tags: p.tags,
-    size: task ? (p.size ?? prefs().todo.defaultSize) : null, ...entryTimes(p, !isScheduled(typeId)),
+    title: p.title, typeId, location: p.location, subjectId: p.subjectId ?? subjectId, priority: p.priority, tags: p.tags,
+    size: task ? (p.size ?? prefs().todo.defaultSize) : null, ...entryTimes(p, !isScheduled(typeId), typeId === TYPE.appointment ? prefs().calendar.appointmentLength : undefined),
   };
 };
 
@@ -51,9 +51,10 @@ export function QuickAdd({ autoFocus, onAdded, onMore, large, subjectId = null }
       </div>
       {text.trim() && (
         <div className="quick-chips" aria-live="polite">
-          <span className="chip">{get('itemTypes', type?.id)?.name ?? 'Task'}</span>
-          <span className="chip"><CalendarDays size={12} aria-hidden />{draft.end ? dueLabel(draft.end, today) : 'No date'}</span>
+          <span className="chip"><TypeGlyph type={type} size={13} />{get('itemTypes', type?.id)?.name ?? 'Task'}</span>
+          <span className="chip"><CalendarDays size={12} aria-hidden />{draft.end ? dueLabel(draft.start ?? draft.end, today) : 'No date'}</span>
           {time && <span className="chip"><Clock size={12} aria-hidden />{time}</span>}
+          {draft.location && <span className="chip"><MapPin size={12} aria-hidden /><span className="truncate">{draft.location}</span></span>}
           {draft.size && <span className="chip"><SizeGlyph size={draft.size} />{SIZE_LABEL[draft.size]}</span>}
           {draft.priority !== 'auto' && <span className="chip"><Flag size={12} aria-hidden />{draft.priority} priority</span>}
           <SubjectChip id={draft.subjectId ?? null} />
@@ -62,7 +63,7 @@ export function QuickAdd({ autoFocus, onAdded, onMore, large, subjectId = null }
       )}
       {large && (
         <div className="quick-foot">
-          <p className="muted">Dates, times, <kbd>#subject</kbd>, <kbd>~large</kbd> and <kbd>!high</kbd> are understood.</p>
+          <p className="muted">Dates, times, <kbd>#subject</kbd>, <kbd>@ place</kbd>, <kbd>~large</kbd> and <kbd>!high</kbd> are understood.</p>
           {onMore && <Button variant="ghost" onClick={() => onMore(draft)}>More options</Button>}
           <Button variant="primary" type="submit" disabled={!text.trim()}>Add <CornerDownLeft size={15} aria-hidden /></Button>
         </div>

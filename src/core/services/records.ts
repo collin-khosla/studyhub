@@ -10,10 +10,10 @@ type Draft<K extends TableName> = Partial<Omit<Tables[K], keyof BaseRecord>>;
 
 const blank: { [K in TableName]: Omit<Tables[K], keyof BaseRecord> } = {
   items: {
-    typeId: TYPE.task, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '',
+    typeId: TYPE.task, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '', reminder: 'default',
     size: null, priority: 'auto', completedAt: null, steps: [], links: [], resourceIds: [], tags: [], repeat: null, skips: [], done: {},
   },
-  itemTypes: { name: '', color: '#56645F', tracksCompletion: true, expires: false, builtIn: false, order: 0 },
+  itemTypes: { name: '', color: '#56645F', icon: 'check', tracksCompletion: true, expires: false, builtIn: false, order: 0 },
   subjects: { name: '', color: '#2F55D4', teacher: '', room: '', order: 0 },
   categories: { name: '', order: 0 },
   folders: { name: '', kind: 'folder', parentId: null, subjectId: null },

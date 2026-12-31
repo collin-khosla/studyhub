@@ -1,6 +1,9 @@
+import { flushSync } from 'react-dom';
 import { create } from 'zustand';
+import { storageKey } from '@/core/env';
 import { APP_IDS, prefs, type AppId } from '@/core/preferences';
 import { nearestOccurrence } from '@/core/services/recurrence';
+import { useFlags } from '@/core/state/flags';
 import { useNow } from '@/core/state/now';
 import { setSession, useSession } from '@/core/state/session';
 import { get } from '@/core/store';
@@ -22,12 +25,14 @@ interface ShellState {
   split: number;
   overlay: Overlay;
   editor: EditorTarget | null;
+  /** The item being moved to another time. */
+  moving: { id: ID; occurrence: ISODate | null } | null;
   preview: ID | null;
   /** An item the calendar should open as soon as it is showing that date. */
   spotlight: { id: ID; date: ISODate } | null;
 }
 
-const ENTERED = 'studyhub.entered';
+const ENTERED = storageKey('entered');
 const flag = (v?: boolean) => {
   try {
     if (v === undefined) return sessionStorage.getItem(ENTERED) === '1';
@@ -48,7 +53,7 @@ const boot = (): Pick<ShellState, 'stage' | 'panes' | 'target' | 'unlocked'> => 
 };
 
 export const useShell = create<ShellState>()(() => ({
-  ...boot(), askPin: false, entering: false, focused: 0, split: 0.5, overlay: null, editor: null, preview: null, spotlight: null,
+  ...boot(), askPin: false, entering: false, focused: 0, split: 0.5, overlay: null, editor: null, moving: null, preview: null, spotlight: null,
 }));
 const set = useShell.setState;
 
@@ -56,8 +61,14 @@ const writeHash = (hash: string, replace = false) => {
   if (location.hash === hash) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', hash);
 };
+/** Fades between apps when that experiment is on. Everything else changes at once. */
+const swap = (change: () => void) => {
+  const fade = useFlags.getState().smoothSwitching && useShell.getState().stage === 'workspace' && 'startViewTransition' in document && document.documentElement.dataset.motion !== 'reduced';
+  // Switching again before a fade has finished cuts it short, which is fine and not worth reporting.
+  if (fade) document.startViewTransition(() => flushSync(change)).ready.catch(() => {}); else change();
+};
 const showPanes = (panes: AppId[], focused: number) => {
-  set({ panes, focused, stage: 'workspace', target: null });
+  swap(() => set({ panes, focused, stage: 'workspace', target: null }));
   useSession.setState({ lastApp: panes[focused] });
   writeHash(`#/${panes.join('+')}`);
 };
@@ -103,6 +114,7 @@ export function closePane(index: number) {
 export const swapPanes = () => { const s = useShell.getState(); if (s.panes.length === 2) showPanes([s.panes[1], s.panes[0]], 1 - s.focused); };
 export const setOverlay = (overlay: Overlay) => set({ overlay });
 export const editItem = (editor: EditorTarget | null) => set({ editor });
+export const reschedule = (moving: ShellState['moving']) => set({ moving });
 
 window.addEventListener('popstate', () => {
   const panes = readHash();

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { storageKey } from '../env';
 import { prefs } from '../preferences';
 import { build } from '../services/records';
 import { commit, get } from '../store';
@@ -21,7 +22,7 @@ interface TimerState {
   itemId: ID | null;
   subjectId: ID | null;
 }
-const KEY = 'studyhub.timer';
+const KEY = storageKey('timer');
 const lengthOf = (phase: Phase) => prefs().focus[phase] * 60_000;
 const fresh = (phase: Phase = 'work', round = 1) => ({ phase, round, running: false, endsAt: 0, left: lengthOf(phase), total: lengthOf(phase) });
 const stored = (): TimerState | null => {

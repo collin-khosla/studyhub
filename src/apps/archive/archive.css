@@ -28,7 +28,7 @@
 .card-art { display: block; aspect-ratio: 4 / 3; border-radius: var(--r-md); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); position: relative; transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2); background: var(--well); }
 .card:hover .card-art { transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .card.picked .card-art { box-shadow: 0 0 0 2.5px var(--accent); }
-.card-art > svg { position: absolute; top: 9px; left: 9px; color: oklch(0.75 0.15 80); }
+.card-art > svg { position: absolute; top: 9px; left: 9px; color: var(--gold); }
 .card-text { display: block; padding: 8px 30px 4px 3px; } .card-text strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 570; line-height: 1.3; overflow-wrap: anywhere; } .card-text small { color: var(--ink-3); font-size: var(--t-xs); }
 .card > .icon-btn { position: absolute; right: -2px; bottom: 14px; }
 

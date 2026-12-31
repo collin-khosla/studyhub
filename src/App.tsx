@@ -1,12 +1,17 @@
 import { Tooltip } from 'radix-ui';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { FlaskConical } from 'lucide-react';
+import { SANDBOX, storageKey } from '@/core/env';
 import { prefs, usePrefs } from '@/core/preferences';
 import { chime, followOtherTabs, PHASE_LABEL, syncLengths, tickTimer, useTimer } from '@/core/state/focusTimer';
 import { useStorage } from '@/core/store';
+import { schemeOf } from '@/core/themes';
 import { ItemEditorHost } from '@/features/ItemEditor';
-import { newAssignment } from '@/features/itemActions';
+import { newAppointment, newAssignment, newEvent } from '@/features/itemActions';
 import { PickerHost } from '@/features/picker';
+import { RescheduleHost } from '@/features/Reschedule';
 import { UploadStatus } from '@/features/files';
+import { ThemeTrialBar, useThemeTrial } from '@/features/ThemeGallery';
 import { ResourcePreviewHost } from '@/features/ResourcePreview';
 import { Home } from '@/home/Home';
 import { APPS } from '@/shell/apps';
@@ -21,8 +26,8 @@ import { Workspace } from '@/shell/Workspace';
 import { ConfirmHost, Spinner, toast, ToastHost } from '@/ui';
 
 /** The tag makes a second open tab replace the first one's notification instead of repeating it. */
-const systemNotify = (title: string, body: string, tag: string, open?: () => void) => {
-  if (!prefs().notifications.system || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+const systemNotify = (title: string, body: string, tag: string, open?: () => void): boolean => {
+  if (!prefs().notifications.system || typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   const options = { body, tag, icon: `${import.meta.env.BASE_URL}icon-192.png` };
   try {
     const n = new Notification(title, options);
@@ -31,30 +36,36 @@ const systemNotify = (title: string, body: string, tag: string, open?: () => voi
     // Phones only allow notifications sent through the service worker.
     void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, options)).catch(() => {});
   }
+  return true;
 };
 
 /** Mirrors appearance preferences onto <html>, where the design tokens read them. */
 function useAppearance() {
-  const a = usePrefs((p) => p.appearance);
+  const chosen = usePrefs((p) => p.appearance);
+  const trial = useThemeTrial((s) => s.look);
+  const a = useMemo(() => ({ ...chosen, ...trial }), [chosen, trial]);
   useEffect(() => {
     const root = document.documentElement;
+    const strong = matchMedia('(prefers-contrast: more)');
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const apply = () => {
-      root.dataset.theme = a.theme === 'system' ? (dark.matches ? 'dark' : 'light') : a.theme;
+      root.dataset.theme = schemeOf(a.family, a.theme, dark.matches);
+      if (a.contrast === 'high' || (a.contrast === 'system' && strong.matches)) root.dataset.contrast = 'high'; else delete root.dataset.contrast;
+      root.style.setProperty('--boot', 'var(--desk)');
       root.dataset.motion = a.motion === 'system' ? (calm.matches ? 'reduced' : 'full') : a.motion;
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--desk').trim());
     };
+    root.dataset.family = a.family;
     root.dataset.density = a.density;
     root.dataset.font = a.font;
     root.dataset.noteFont = a.noteFont;
     root.dataset.backdrop = a.backdrop;
-    root.style.setProperty('--accent-raw', a.accent);
+    if (a.accentMode === 'custom') root.style.setProperty('--accent-raw', a.accent); else root.style.removeProperty('--accent-raw');
     root.style.setProperty('--text-scale', String(a.textScale));
     apply();
-    dark.addEventListener('change', apply);
-    calm.addEventListener('change', apply);
-    return () => { dark.removeEventListener('change', apply); calm.removeEventListener('change', apply); };
+    for (const q of [dark, calm, strong]) q.addEventListener('change', apply);
+    return () => { for (const q of [dark, calm, strong]) q.removeEventListener('change', apply); };
   }, [a]);
 }
 
@@ -85,6 +96,8 @@ function useShortcuts() {
         setTimeout(() => { delete document.body.dataset.goto; }, 1200);
       } else if (k === 'q') { e.preventDefault(); setOverlay('capture'); }
       else if (k === 'n') { e.preventDefault(); newAssignment(); }
+      else if (k === 'p') { e.preventDefault(); newAppointment(); }
+      else if (k === 'e') { e.preventDefault(); newEvent(); }
       else if (k === '?') setOverlay('shortcuts');
     };
     // Capture phase, so "G then C" wins over an app's own single-key shortcuts.
@@ -112,13 +125,21 @@ function useTimerEngine() {
   }, []);
 }
 
-const announced = new Set<string>();
+/** What has been sent, so a reload or a second tab doesn't send it again. */
+const SENT = storageKey('reminded');
+const sent = (): string[] => { try { const v: unknown = JSON.parse(localStorage.getItem(SENT) ?? '[]'); return Array.isArray(v) ? (v as string[]) : []; } catch { return []; } };
 function EventReminders() {
   const notices = useNotices();
-  const lead = usePrefs((p) => p.notifications.lead);
+  const on = usePrefs((p) => p.notifications.system);
+  const here = useRef(new Set<string>());
   useEffect(() => {
-    for (const n of notices) if (n.startsIn !== undefined && n.startsIn <= lead && !announced.has(n.id)) { announced.add(n.id); systemNotify(n.title, n.detail, n.id, n.open); }
-  }, [notices, lead]);
+    for (const n of notices) {
+      if (!on || !n.remind || here.current.has(n.remind) || sent().includes(n.remind)) continue;
+      if (!systemNotify(n.title, n.detail, n.remind, n.open)) continue;
+      here.current.add(n.remind);
+      try { localStorage.setItem(SENT, JSON.stringify([...sent(), n.remind].slice(-300))); } catch { /* Remembered until the tab closes. */ }
+    }
+  }, [notices, on]);
   return null;
 }
 
@@ -135,6 +156,7 @@ export function App() {
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       <div className="frame">
+        {SANDBOX && <div className="sandbox-bar" role="region" aria-label="Test environment"><FlaskConical size={15} aria-hidden /><p><strong>Test environment.</strong> It has its own data. Nothing here touches your real work.</p><a href={location.pathname}>Leave</a></div>}
         <StorageBanner />
         <div className="frame-body">
           {stage === 'workspace' && <Workspace />}
@@ -144,12 +166,14 @@ export function App() {
       <SearchPaletteHost />
       <OverlayHosts />
       <ItemEditorHost />
+      <RescheduleHost />
       <ResourcePreviewHost />
       <PickerHost />
       <ConfirmHost />
       <EventReminders />
       <UpdatePrompt />
       <UploadStatus />
+      <ThemeTrialBar />
       <ToastHost />
     </Tooltip.Provider>
   );

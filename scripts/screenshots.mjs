@@ -48,11 +48,17 @@ async function capture(size, colorScheme) {
   await calendarView('Month');
   const menu = async (item) => { await page.getByRole('button', { name: 'New', exact: true }).click(); await page.getByRole('menuitem', { name: item }).click(); await settled(); };
   await menu('Event'); await shot('event-new'); await page.keyboard.press('Escape'); await settled();
+  await menu('Appointment'); await shot('appointment-new'); await page.keyboard.press('Escape'); await settled();
   await menu('Assignment'); await shot('assignment-new'); await page.keyboard.press('Escape'); await settled();
   await page.evaluate(() => { location.hash = '#/notes'; }); await page.locator('.note-row').first().click(); await settled(); await shot('note');
   await page.getByRole('button', { name: 'All apps' }).click(); await settled(); await shot('launcher'); await page.keyboard.press('Escape'); await settled();
   await page.locator('.searchbar').click(); await page.keyboard.type('lab'); await settled(); await shot('search'); await page.keyboard.press('Escape'); await settled();
   await page.getByRole('button', { name: /^Notifications/ }).click(); await settled(); await shot('notifications'); await page.keyboard.press('Escape');
+  // Each theme once, on the calendar, in the scheme this run is for.
+  if (wanted(onlyViews, 'themes')) for (const family of ['midnight', 'ocean', 'forest', 'lavender', 'rose']) {
+    await page.evaluate((f) => { const p = JSON.parse(localStorage.getItem('studyhub.prefs')); p.appearance.family = f; localStorage.setItem('studyhub.prefs', JSON.stringify(p)); location.hash = '#/calendar'; }, family);
+    await page.reload(); await page.locator('.cal').waitFor(); await settled(); await page.screenshot({ path: `${out}/${size}-${colorScheme}-theme-${family}.png` });
+  }
   if (width >= 1000) { await page.goto(`${base}#/calendar+todo`); await page.reload(); await settled(); await shot('split'); }
   await context.close();
 }

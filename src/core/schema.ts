@@ -2,11 +2,11 @@ import { isISODate, isTime } from './dates';
 import { newId } from './id';
 import {
   TABLES, type BaseRecord, type Category, type Folder, type FocusSession, type Item, type ItemType, type LinkRef,
-  type Note, type NoteRevision, type Recurrence, type Resource, type Snapshot, type Subject, type TableName, type Tables,
+  type Note, type NoteRevision, type Recurrence, type Reminder, type Resource, type Snapshot, type Subject, type TableName, type Tables,
 } from './types';
 
-/** 2 added Item.location. */
-export const DATA_VERSION = 2;
+/** 2 added Item.location. 3 added Item.reminder and ItemType.icon. */
+export const DATA_VERSION = 3;
 export const emptySnapshot = (): Snapshot => ({
   items: [], itemTypes: [], subjects: [], categories: [], folders: [], resources: [], notes: [], revisions: [], sessions: [],
 });
@@ -25,18 +25,26 @@ export const TYPE = {
   task: 'type-task', event: 'type-event', activity: 'type-activity', appointment: 'type-appointment',
 } as const;
 
+/** Names only. The interface decides how each one is drawn. */
+export const TYPE_ICONS = [
+  'clipboard', 'book', 'blocks', 'graduation', 'check', 'people', 'trophy', 'appointment', 'calendar', 'star', 'health', 'work', 'music', 'travel', 'food', 'home', 'phone', 'flag',
+] as const;
+export type TypeIcon = (typeof TYPE_ICONS)[number];
+
 const base = (id: string): BaseRecord => ({ id, createdAt: 0, updatedAt: 0, deletedAt: null, rev: 0 });
 
 /** Fixed ids: two devices that start separately still agree on what "Assignment" and "Science" are. */
 export const defaultTypes = (): ItemType[] =>
   ([
-    [TYPE.assignment, 'Assignment', '#2F55D4', true, false], [TYPE.homework, 'Homework', '#0B7F92', true, false],
-    [TYPE.project, 'Project', '#8A3B8F', true, false], [TYPE.exam, 'Exam', '#D13F2B', true, true],
-    [TYPE.task, 'Task', '#56645F', true, false], [TYPE.event, 'Event', '#1C8258', false, false],
-    [TYPE.activity, 'Extracurricular', '#B4770C', false, false], [TYPE.appointment, 'Appointment', '#C73866', false, false],
-  ] as const).map(([id, name, color, tracksCompletion, expires], order) => ({
-    ...base(id), name, color, tracksCompletion, expires, builtIn: true, order,
+    [TYPE.assignment, 'Assignment', '#2F55D4', 'clipboard', true, false], [TYPE.homework, 'Homework', '#0B7F92', 'book', true, false],
+    [TYPE.project, 'Project', '#8A3B8F', 'blocks', true, false], [TYPE.exam, 'Exam', '#D13F2B', 'graduation', true, true],
+    [TYPE.task, 'Task', '#56645F', 'check', true, false], [TYPE.event, 'Event', '#1C8258', 'people', false, false],
+    [TYPE.activity, 'Extracurricular', '#B4770C', 'trophy', false, false], [TYPE.appointment, 'Appointment', '#C73866', 'appointment', false, false],
+  ] as const).map(([id, name, color, icon, tracksCompletion, expires], order) => ({
+    ...base(id), name, color, icon, tracksCompletion, expires, builtIn: true, order,
   }));
+/** The icon a type gets when it has none of its own yet. */
+const iconFor = (id: unknown, task: unknown): TypeIcon => (defaultTypes().find((t) => t.id === id)?.icon as TypeIcon | undefined) ?? (task === true ? 'check' : 'calendar');
 
 export const defaultSubjects = (): Subject[] =>
   [['mathematics', 'Mathematics', '#2F55D4'], ['english', 'English', '#C73866'], ['science', 'Science', '#1C8258'],
@@ -97,6 +105,10 @@ const links = (v: unknown): LinkRef[] =>
     return url ? [{ id: str((l as Raw).id) || newId(), label: str((l as Raw).label, 200), url }] : [];
   });
 
+/** Two weeks. Longer than that is a second event rather than a reminder. */
+export const MAX_REMINDER = 14 * 1440;
+const reminder = (v: unknown): Reminder => (v === 'off' ? v : typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_REMINDER, Math.max(0, Math.round(v))) : 'default');
+
 const repeat = (v: unknown): Recurrence | null =>
   isObj(v)
     ? {
@@ -132,7 +144,7 @@ const normalizers: { [K in TableName]: (r: Raw, b: BaseRecord) => Tables[K] } = 
     tidyItem({
       ...b, typeId: str(r.typeId) || TYPE.task, title: str(r.title, 500) || 'Untitled', description: str(r.description), notes: str(r.notes),
       subjectId: ref(r.subjectId), start: date(r.start), end: date(r.end), startTime: time(r.startTime), endTime: time(r.endTime),
-      location: str(r.location, 2000),
+      location: str(r.location, 2000), reminder: reminder(r.reminder),
       size: r.size === 'S' || r.size === 'M' || r.size === 'L' ? r.size : null,
       priority: oneOf(r.priority, ['auto', 'high', 'medium', 'low'], 'auto'),
       completedAt: typeof r.completedAt === 'number' ? r.completedAt : null,
@@ -142,7 +154,7 @@ const normalizers: { [K in TableName]: (r: Raw, b: BaseRecord) => Tables[K] } = 
       done: isObj(r.done) ? Object.fromEntries(Object.entries(r.done).filter((e): e is [string, number] => isISODate(e[0]) && typeof e[1] === 'number')) : {},
     }),
   itemTypes: (r, b) => ({
-    ...b, name: str(r.name, 60) || 'Untitled type', color: color(r.color), tracksCompletion: bool(r.tracksCompletion),
+    ...b, name: str(r.name, 60) || 'Untitled type', color: color(r.color), icon: oneOf(r.icon, TYPE_ICONS, iconFor(r.id, r.tracksCompletion)), tracksCompletion: bool(r.tracksCompletion),
     expires: bool(r.expires), builtIn: bool(r.builtIn), order: num(r.order),
   }),
   subjects: (r, b) => ({ ...b, name: str(r.name, 80) || 'Untitled subject', color: color(r.color), teacher: str(r.teacher, 120), room: str(r.room, 80), order: num(r.order) }),
@@ -241,6 +253,13 @@ export function repairReferences(s: Snapshot): Snapshot {
 const eachRow = (s: Raw, table: TableName, fn: (r: Raw) => Raw): Raw => ({ ...s, [table]: (Array.isArray(s[table]) ? s[table] : []).map((r: unknown) => (isObj(r) ? fn(r) : r)) });
 const migrations: Record<number, (s: Raw) => Raw> = {
   1: (s) => eachRow(s, 'items', (r) => ({ location: '', ...r })),
+  2: (s) => {
+    const next = eachRow(eachRow(s, 'items', (r) => ({ reminder: 'default', ...r })), 'itemTypes', (r) => ({ icon: iconFor(r.id, r.tracksCompletion), ...r }));
+    // Appointments were always one of the built-in types. A set of types without it was edited by hand.
+    const types = next.itemTypes as unknown[];
+    if (types.length && !types.some((t) => isObj(t) && t.id === TYPE.appointment)) next.itemTypes = [...types, { ...defaultTypes().find((t) => t.id === TYPE.appointment)!, order: types.length }];
+    return next;
+  },
 };
 export const migrate = (input: unknown, from: number): unknown => {
   let s = isObj(input) ? input : {};

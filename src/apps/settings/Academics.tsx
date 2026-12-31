@@ -6,19 +6,20 @@ import { createSaved, renameTag, reorder, subjectUsage, tagCounts, touch, update
 import { commit, list, useCategories, useData, useSubjects, useTypes } from '@/core/store';
 import type { Category, ItemType, Op, Subject } from '@/core/types';
 import { removeRecords } from '@/features/itemActions';
-import { Button, ColorPicker, confirm, Dialog, Dot, Empty, Field, IconButton, Input, SortableList, toast } from '@/ui';
+import { Button, ColorPicker, confirm, Dialog, Dot, Empty, Field, IconButton, IconPicker, Input, SortableList, toast, TypeGlyph } from '@/ui';
 import { Group, Switch } from './Row';
 
-type Editing = { kind: 'subject'; value?: Subject } | { kind: 'type'; value?: ItemType } | { kind: 'category'; value?: Category } | { kind: 'tag'; value: string };
+export type Editing = { kind: 'subject'; value?: Subject } | { kind: 'type'; value?: ItemType } | { kind: 'category'; value?: Category } | { kind: 'tag'; value: string };
 const TITLE = { subject: 'subject', type: 'type', category: 'category', tag: 'tag' };
 
-function Editor({ e, close }: { e: Editing; close: () => void }) {
+export function Editor({ e, close, saved }: { e: Editing; close: () => void; saved?: () => void }) {
   const initial = e.kind === 'tag' ? e.value : (e.value?.name ?? '');
   const [name, setName] = useState(initial);
   const [color, setColor] = useState(e.kind === 'subject' || e.kind === 'type' ? (e.value?.color ?? PALETTE[(e.kind === 'subject' ? list('subjects') : list('itemTypes')).length % PALETTE.length].hex) : '');
   const [teacher, setTeacher] = useState(e.kind === 'subject' ? (e.value?.teacher ?? '') : '');
   const [room, setRoom] = useState(e.kind === 'subject' ? (e.value?.room ?? '') : '');
   const [tracks, setTracks] = useState(e.kind === 'type' ? (e.value?.tracksCompletion ?? true) : true);
+  const [icon, setIcon] = useState(e.kind === 'type' ? (e.value?.icon ?? 'calendar') : '');
   const table = e.kind === 'subject' ? 'subjects' : e.kind === 'type' ? 'itemTypes' : 'categories';
   const taken = e.kind !== 'tag' && list(table).some((r) => r.name.trim().toLowerCase() === name.trim().toLowerCase() && r.id !== e.value?.id);
   const save = async () => {
@@ -28,17 +29,18 @@ function Editor({ e, close }: { e: Editing; close: () => void }) {
     const write = (): Promise<unknown> => {
       if (e.kind === 'tag') return Promise.resolve(renameTag(e.value, n));
       if (e.kind === 'subject') { const v = { name: n, color, teacher: teacher.trim(), room: room.trim() }; return e.value ? update('subjects', e.value.id, v) : createSaved('subjects', { ...v, order }); }
-      if (e.kind === 'type') return e.value ? update('itemTypes', e.value.id, { name: n, color, ...(!e.value.builtIn && { tracksCompletion: tracks }) }) : createSaved('itemTypes', { name: n, color, tracksCompletion: tracks, order });
+      if (e.kind === 'type') return e.value ? update('itemTypes', e.value.id, { name: n, color, icon, ...(!e.value.builtIn && { tracksCompletion: tracks }) }) : createSaved('itemTypes', { name: n, color, icon, tracksCompletion: tracks, order });
       return e.value ? update('categories', e.value.id, { name: n }) : createSaved('categories', { name: n, order });
     };
     // Null means it wasn't saved, and the form keeps what was typed.
-    if (await write().then((r) => r !== null, () => false)) close();
+    if (await write().then((r) => r !== null, () => false)) { saved?.(); close(); }
   };
   return (
     <form onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
       <div className="dialog-body stack">
         <Field label="Name" error={taken ? `You already have a ${TITLE[e.kind]} with this name.` : null} hint={e.kind === 'tag' ? 'If this tag already exists, the two are merged.' : undefined}>{(id, d) => <Input id={id} aria-describedby={d} aria-invalid={taken} autoFocus value={name} maxLength={60} onChange={(ev) => setName(ev.target.value)} />}</Field>
         {(e.kind === 'subject' || e.kind === 'type') && <div className="field"><span className="field-label">Color</span><ColorPicker label="Color" value={color} onChange={setColor} /></div>}
+        {e.kind === 'type' && <div className="field"><span className="field-label">Icon</span><IconPicker label="Icon" value={icon} color={color} onChange={setIcon} /></div>}
         {e.kind === 'subject' && <div className="form-grid"><Field label="Teacher">{(id) => <Input id={id} value={teacher} placeholder="Optional" maxLength={120} onChange={(ev) => setTeacher(ev.target.value)} />}</Field><Field label="Room">{(id) => <Input id={id} value={room} placeholder="Optional" maxLength={80} onChange={(ev) => setRoom(ev.target.value)} />}</Field></div>}
         {e.kind === 'type' && !e.value?.builtIn && <Switch label="Can be completed" hint="Shows up in To-Do with a checkbox. Turn off for events that simply happen." checked={tracks} onChange={setTracks} />}
       </div>
@@ -76,9 +78,9 @@ export function Academics() {
         </SortableList>
         <Button size="sm" icon={Plus} className="set-add" onClick={() => setEditing({ kind: 'subject' })}>Add subject</Button>
       </Group>
-      <Group title="Calendar and task types" about="Built-in types can be renamed and recolored. Types you add can be deleted.">
+      <Group title="Calendar and task types" about="Built-in types, Appointment among them, can be renamed and given another color or icon. Types you add can be deleted.">
         <SortableList items={types} idOf={(t) => t.id} nameOf={(t) => t.name} onReorder={(n) => void reorder('itemTypes', n.map((t) => t.id))}>
-          {(t) => <><Dot color={t.color} /><span className="truncate">{t.name}</span><span className="chip">{t.tracksCompletion ? 'In To-Do' : 'Calendar only'}</span><span className="grow" />{tools(t.name, () => setEditing({ kind: 'type', value: t }), t.builtIn ? undefined : () => void dropType(t))}</>}
+          {(t) => <><TypeGlyph type={t} size={17} /><span className="truncate">{t.name}</span><span className="chip">{t.tracksCompletion ? 'In To-Do' : 'Calendar only'}</span><span className="grow" />{tools(t.name, () => setEditing({ kind: 'type', value: t }), t.builtIn ? undefined : () => void dropType(t))}</>}
         </SortableList>
         <Button size="sm" icon={Plus} className="set-add" onClick={() => setEditing({ kind: 'type' })}>Add type</Button>
       </Group>

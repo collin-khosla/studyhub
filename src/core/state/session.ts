@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { storageKey } from '../env';
 import type { AppId } from '../preferences';
 import type { ID, ISODate } from '../types';
 
@@ -9,7 +10,9 @@ export interface Session {
   todo: { selected: string | null; subjects: string[]; types: string[]; sizes: string[] };
   notes: { noteId: ID | null; scope: string; sort: 'edited' | 'created' | 'title'; pane: 'list' | 'note' };
   archive: { scope: string; view: 'folders' | 'grid' | 'list'; sort: 'newest' | 'name' | 'size' | 'type'; kind: string | null };
-  settings: { section: string };
+  settings: { section: string; admin: string };
+  /** The welcome was asked for again, so it shows even though there is work already. */
+  home: { welcome: boolean };
 }
 const DEFAULT: Session = {
   lastApp: 'calendar',
@@ -17,9 +20,11 @@ const DEFAULT: Session = {
   todo: { selected: null, subjects: [], types: [], sizes: [] },
   notes: { noteId: null, scope: 'all', sort: 'edited', pane: 'list' },
   archive: { scope: 'all', view: 'folders', sort: 'newest', kind: null },
-  settings: { section: 'appearance' },
+  settings: { section: 'appearance', admin: 'overview' },
+  home: { welcome: false },
 };
-const KEY = 'studyhub.session';
+const KEY = storageKey('session');
+const VISIT = storageKey('visit');
 const load = (): Session => {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Session>;
@@ -30,7 +35,7 @@ const load = (): Session => {
   } catch { return DEFAULT; }
 };
 /** A refresh continues where you were. A new visit starts today, in the view chosen in Settings. */
-const refreshed = (() => { try { const v = sessionStorage.getItem('studyhub.visit'); sessionStorage.setItem('studyhub.visit', '1'); return !!v; } catch { return false; } })();
+const refreshed = (() => { try { const v = sessionStorage.getItem(VISIT); sessionStorage.setItem(VISIT, '1'); return !!v; } catch { return false; } })();
 export const useSession = create<Session>()(() => { const s = load(); return refreshed ? s : { ...s, calendar: { ...s.calendar, view: null, date: null } }; });
 useSession.subscribe((s) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* Not essential. */ } });
 

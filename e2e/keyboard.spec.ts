@@ -24,7 +24,7 @@ test('an event with a location, start to finish, without a mouse', async ({ page
   await tabTo(page, /^New$/);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menu')).toBeVisible();
-  for (const item of ['Assignment', 'Task', 'Event']) { await expect(page.getByRole('menuitem', { name: item })).toBeFocused(); if (item !== 'Event') await page.keyboard.press('ArrowDown'); }
+  for (const item of ['Assignment', 'Task', 'Appointment', 'Event']) { await expect(page.getByRole('menuitem', { name: item })).toBeFocused(); if (item !== 'Event') await page.keyboard.press('ArrowDown'); }
   await page.keyboard.press('Enter');
   const form = page.getByRole('dialog', { name: 'New event' });
   await expect(form.getByLabel('Title')).toBeFocused();

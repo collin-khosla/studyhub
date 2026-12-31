@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { defineConfig, devices } from '@playwright/test';
 
 /** What people rely on most runs in every engine. The rest runs in Chromium. */
-const CORE = ['workflows.spec.ts', 'location.spec.ts', 'reliability.spec.ts'];
+const CORE = ['workflows.spec.ts', 'location.spec.ts', 'reliability.spec.ts', 'appointments.spec.ts', 'admin.spec.ts'];
 const PORT = Number(process.env.PORT ?? 4317);
+/** Made up for each run, and shared with the server and the tests through the environment. */
+process.env.STUDYHUB_ADMIN_PASSWORD ??= `test ${randomUUID()}`;
+process.env.STUDYHUB_ADMIN_SESSION_SECRET ??= randomUUID() + randomUUID();
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,

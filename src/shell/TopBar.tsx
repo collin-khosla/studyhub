@@ -4,6 +4,7 @@ import { fmt, fmtTime } from '@/core/dates';
 import { usePrefs } from '@/core/preferences';
 import { clock, isIdle, pause, PHASE_LABEL, remaining, start, useTimer } from '@/core/state/focusTimer';
 import { useNow } from '@/core/state/now';
+import { useStorage } from '@/core/store';
 import { createMenu } from '@/features/create';
 import { Button, cx, Empty, IconButton, Menu, MOD, Popover } from '@/ui';
 import { dismissNotices, useNotices } from './notices';
@@ -46,9 +47,17 @@ function Notices() {
             <IconButton small icon={X} label={`Dismiss ${n.title}`} onClick={() => dismissNotices([n.id])} />
           </li>
         ))}</ul>
-      ) : <Empty icon={Bell} title="You’re all caught up">Deadlines, exams and events show up here as they get close.</Empty>}
+      ) : <Empty icon={Bell} title="You’re all caught up">Deadlines, exams, events and appointments show up here as they get close.</Empty>}
     </Popover>
   );
+}
+
+/** Saving is normally too quick to notice. It is only mentioned when it takes a moment. */
+function SaveState() {
+  const busy = useStorage((s) => s.pending > 0);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { if (!busy) return; const t = setTimeout(() => setSlow(true), 700); return () => { clearTimeout(t); setSlow(false); }; }, [busy]);
+  return <span role="status" className="saving">{busy && slow && 'Saving…'}</span>;
 }
 
 export function TopBar() {
@@ -59,6 +68,7 @@ export function TopBar() {
     <header className="topbar">
       <button type="button" className="searchbar" onClick={() => setOverlay('search')}><Search size={16} aria-hidden /><span>Search everything</span><kbd>{MOD} K</kbd></button>
       <div className="topbar-right">
+        <SaveState />
         <FocusChip />
         <Menu items={createMenu()}><Button variant="primary" icon={Plus} className="new-btn" aria-label="New"><span>New</span></Button></Menu>
         <Notices />

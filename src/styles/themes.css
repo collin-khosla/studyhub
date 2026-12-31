@@ -1,0 +1,199 @@
+/* The other theme families. Each block replaces the materials and the accent and nothing else:
+   sizes, type, status colors and everything derived from an accent come from tokens.css.
+   Names and descriptions are in core/themes.ts. A theme preview is any element with these attributes. */
+
+[data-family='midnight'][data-theme='dark'] {
+  --accent-raw: #5b6cf0;
+  --desk: #040409;
+  --desk-line: #13151e;
+  --sheet: #0e1018;
+  --surface: #181a24;
+  --well: #070910;
+  --line: #272934;
+  --line-strong: #3e414d;
+  --ctl-line: #828594;
+  --ink: #ecedf3;
+  --ink-2: #bcbfc9;
+  --ink-3: #9c9fab;
+  --hover: rgb(236 237 243 / 6%);
+  --press: rgb(236 237 243 / 11%);
+  --scrim: rgb(3 3 6 / 66%);
+}
+
+[data-family='ocean'][data-theme='light'] {
+  --accent-raw: #0f6fb5;
+  --desk: #d6e7f0;
+  --desk-line: #c4dae7;
+  --sheet: #f9fdff;
+  --surface: #ffffff;
+  --well: #eaf3f9;
+  --line: #d6e5ed;
+  --line-strong: #b6ccd8;
+  --ctl-line: #7892a0;
+  --ink: #0b202a;
+  --ink-2: #37505e;
+  --ink-3: #506976;
+  --hover: rgb(11 32 42 / 5%);
+  --press: rgb(11 32 42 / 9%);
+  --scrim: rgb(11 32 42 / 34%);
+}
+
+[data-family='ocean'][data-theme='dark'] {
+  --accent-raw: #0f6fb5;
+  --desk: #05131d;
+  --desk-line: #0f2433;
+  --sheet: #0d202e;
+  --surface: #13293a;
+  --well: #091925;
+  --line: #203647;
+  --line-strong: #324b5f;
+  --ctl-line: #6e8aa0;
+  --ink: #e6eff7;
+  --ink-2: #afc2d1;
+  --ink-3: #8da3b6;
+  --hover: rgb(230 239 247 / 6%);
+  --press: rgb(230 239 247 / 11%);
+  --scrim: rgb(2 4 5 / 66%);
+}
+
+[data-family='forest'][data-theme='light'] {
+  --accent-raw: #23774a;
+  --desk: #dde8db;
+  --desk-line: #cddbcb;
+  --sheet: #fafdfa;
+  --surface: #ffffff;
+  --well: #eef4ed;
+  --line: #dce5db;
+  --line-strong: #bfcdbd;
+  --ctl-line: #839380;
+  --ink: #152114;
+  --ink-2: #425140;
+  --ink-3: #5a6a59;
+  --hover: rgb(21 33 20 / 5%);
+  --press: rgb(21 33 20 / 9%);
+  --scrim: rgb(21 33 20 / 34%);
+}
+
+[data-family='forest'][data-theme='dark'] {
+  --accent-raw: #23774a;
+  --desk: #09140c;
+  --desk-line: #15261a;
+  --sheet: #132217;
+  --surface: #1a2c1f;
+  --well: #0d1b11;
+  --line: #26392b;
+  --line-strong: #394e3e;
+  --ctl-line: #768d7b;
+  --ink: #e8f0ea;
+  --ink-2: #b4c4b8;
+  --ink-3: #93a697;
+  --hover: rgb(232 240 234 / 6%);
+  --press: rgb(232 240 234 / 11%);
+  --scrim: rgb(2 4 2 / 66%);
+}
+
+[data-family='lavender'][data-theme='light'] {
+  --accent-raw: #6a4bc4;
+  --desk: #e6e1f0;
+  --desk-line: #d8d3e6;
+  --sheet: #fcfbff;
+  --surface: #ffffff;
+  --well: #f3f0f8;
+  --line: #e3e0ec;
+  --line-strong: #cac4d7;
+  --ctl-line: #90899f;
+  --ink: #1f1a2a;
+  --ink-2: #4f495d;
+  --ink-3: #676175;
+  --hover: rgb(31 26 42 / 5%);
+  --press: rgb(31 26 42 / 9%);
+  --scrim: rgb(31 26 42 / 34%);
+}
+
+[data-family='lavender'][data-theme='dark'] {
+  --accent-raw: #6a4bc4;
+  --desk: #130e1c;
+  --desk-line: #241e31;
+  --sheet: #201a2c;
+  --surface: #292338;
+  --well: #191424;
+  --line: #362f45;
+  --line-strong: #4b435d;
+  --ctl-line: #89819e;
+  --ink: #efecf6;
+  --ink-2: #c1bcd0;
+  --ink-3: #a29cb4;
+  --hover: rgb(239 236 246 / 6%);
+  --press: rgb(239 236 246 / 11%);
+  --scrim: rgb(4 3 5 / 66%);
+}
+
+[data-family='rose'][data-theme='light'] {
+  --accent-raw: #b83a68;
+  --desk: #f0dfe1;
+  --desk-line: #e5d0d2;
+  --sheet: #fffbfb;
+  --surface: #ffffff;
+  --well: #f8eff0;
+  --line: #ecdedf;
+  --line-strong: #d7c2c4;
+  --ctl-line: #9f8789;
+  --ink: #29181a;
+  --ink-2: #5c4648;
+  --ink-3: #745e60;
+  --hover: rgb(41 24 26 / 5%);
+  --press: rgb(41 24 26 / 9%);
+  --scrim: rgb(41 24 26 / 34%);
+}
+
+[data-family='rose'][data-theme='dark'] {
+  --accent-raw: #b83a68;
+  --desk: #1a0d10;
+  --desk-line: #2e1c1f;
+  --sheet: #29181c;
+  --surface: #342125;
+  --well: #211316;
+  --line: #412d31;
+  --line-strong: #594145;
+  --ctl-line: #997e83;
+  --ink: #f5ebed;
+  --ink-2: #cdbabd;
+  --ink-3: #b0999d;
+  --hover: rgb(245 235 237 / 6%);
+  --press: rgb(245 235 237 / 11%);
+  --scrim: rgb(5 3 3 / 66%);
+}
+
+/* High contrast, for every family. Text reaches at least 7:1 and edges at least 3:1 on every background.
+   Built from the family's own sheet, so each one keeps its hue. */
+[data-contrast='high'][data-theme='light'] {
+  --ink: oklch(from var(--sheet) 0.13 0.015 h);
+  --ink-2: oklch(from var(--sheet) 0.27 0.02 h);
+  --ink-3: oklch(from var(--sheet) 0.34 0.02 h);
+  --line: oklch(from var(--sheet) 0.6 0.02 h);
+  --line-strong: oklch(from var(--sheet) 0.5 0.02 h);
+  --ctl-line: oklch(from var(--sheet) 0.4 0.02 h);
+  --alert: #8c1408; --warn: #633b00; --good: #084d2f; --gold: #8a5300;
+  --accent: oklch(from var(--accent-raw) min(l, 0.42) c h);
+  --accent-hover: oklch(from var(--accent-raw) min(l, 0.36) c h);
+  --accent-ink: oklch(from var(--accent-raw) min(l, 0.35) c h);
+  --accent-line: var(--accent);
+}
+[data-contrast='high'][data-theme='dark'] {
+  --ink: oklch(from var(--sheet) 0.985 0.004 h);
+  --ink-2: oklch(from var(--sheet) 0.93 0.01 h);
+  --ink-3: oklch(from var(--sheet) 0.88 0.012 h);
+  --line: oklch(from var(--sheet) 0.56 0.02 h);
+  --line-strong: oklch(from var(--sheet) 0.66 0.02 h);
+  --ctl-line: oklch(from var(--sheet) 0.76 0.02 h);
+  --alert: #ffc7be; --warn: #ffdba3; --good: #aef0cd;
+  --accent: oklch(from var(--accent-raw) 0.86 calc(c * 0.5) h);
+  --accent-hover: oklch(from var(--accent-raw) 0.91 calc(c * 0.35) h);
+  --accent-ink: oklch(from var(--accent-raw) 0.9 calc(c * 0.38) h);
+  --accent-line: var(--accent);
+}
+[data-contrast='high'][data-theme='light'] .tone { --c-ink: oklch(from var(--c) min(l, 0.34) c h); --c-solid: oklch(from var(--c) min(l, 0.42) c h); --c-line: var(--c-solid); }
+[data-contrast='high'][data-theme='dark'] .tone { --c-ink: oklch(from var(--c) 0.92 calc(c * 0.35) h); --c-solid: oklch(from var(--c) 0.84 calc(c * 0.6) h); --c-line: var(--c-solid); }
+/* Edges that are normally only a shadow or a tint get a line, and focus is harder to miss. */
+[data-contrast='high'] :is(.sheet, .widget, .dialog, .pop, .menu, .ev.range, .ev.is-event, .tg-ev, .chip, .notice-box, .rank-box) { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+[data-contrast='high'] :is(.sheet, .widget, .dialog, .pop, .menu, .ev, .tg-ev, .chip):focus-visible, [data-contrast='high'] :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

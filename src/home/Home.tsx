@@ -1,13 +1,14 @@
-import { ArrowRight, CalendarPlus, FileUp, ListPlus, Lock, NotebookPen, Settings2 } from 'lucide-react';
+import { ArrowRight, CalendarClock, CalendarPlus, FileUp, ListPlus, Lock, NotebookPen, Settings2 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { fmt } from '@/core/dates';
-import { setPref, usePrefs } from '@/core/preferences';
+import { prefs, setPref, usePrefs } from '@/core/preferences';
 import { hasSample, loadSample } from '@/core/services/sample';
 import { checkPin } from '@/core/services/pin';
+import { setSession, useSession } from '@/core/state/session';
 import { useData } from '@/core/store';
 import { removeExamples } from '@/features/examples';
 import { uploadAnywhere } from '@/features/create';
-import { newAssignment, newNote, newTask } from '@/features/itemActions';
+import { newAppointment, newAssignment, newNote, newTask } from '@/features/itemActions';
 import { APPS } from '@/shell/apps';
 import { setTitle } from '@/shell/title';
 import { enter, goHome, openSettings, unlock, useShell } from '@/shell/shellStore';
@@ -67,8 +68,8 @@ const TOUR = [
   ['archive', 'Files and links, kept by subject and folder.'],
   ['notes', 'Write as you learn. It saves by itself.'],
 ] as const;
-function Welcome() {
-  const [name, setName] = useState('');
+function Welcome({ again }: { again: boolean }) {
+  const [name, setName] = useState(() => prefs().profile.name);
   const [busy, setBusy] = useState(false);
   const finish = async (sample: boolean) => {
     setBusy(true);
@@ -76,6 +77,7 @@ function Welcome() {
     if (sample && !(await loadSample().then(() => true, () => false))) return setBusy(false);
     setPref('profile', { name: name.trim() });
     setPref('home', { welcomed: true });
+    setSession('home', { welcome: false });
     document.querySelector('.home')?.scrollTo(0, 0);
     document.querySelector<HTMLElement>('.enter')?.focus({ preventScroll: true });
   };
@@ -84,8 +86,8 @@ function Welcome() {
       <h2>Everything for school on one desk</h2>
       <ul className="welcome-apps">{TOUR.map(([id, about]) => <li key={id}><AppIcon id={id} size={34} /><span><strong>{APPS[id].name}</strong>{about}</span></li>)}</ul>
       <Field label="What should we call you?" hint="Only used for your greeting. You can leave it empty.">{(id, d) => <Input id={id} aria-describedby={d} value={name} maxLength={60} autoComplete="given-name" onChange={(e) => setName(e.target.value)} />}</Field>
-      <div><Button type="submit" disabled={busy}>Start fresh</Button><Button disabled={busy} onClick={() => void finish(true)}>Explore with example data</Button></div>
-      <p className="muted small">Everything you add stays in this browser, on this device. There’s no account, and nothing is uploaded, so export a backup now and then. Examples can be removed whenever you like.</p>
+      <div><Button type="submit" disabled={busy}>{again ? 'Back to my desk' : 'Start fresh'}</Button>{!again && <Button disabled={busy} onClick={() => void finish(true)}>Explore with example data</Button>}</div>
+      <p className="muted small">Everything you add stays in this browser, on this device. There are no accounts, and nothing is uploaded, so export a backup now and then. Examples can be removed whenever you like.</p>
     </form>
   );
 }
@@ -117,7 +119,7 @@ function Hero({ locked }: { locked: boolean }) {
         {mode === 'anywhere' && <span className="muted">or press anywhere</span>}
       </div>
       {!locked && <ul className="hero-quick" aria-label="Quick actions">
-        {([['Add assignment', CalendarPlus, newAssignment], ['Add task', ListPlus, newTask], ['Create note', NotebookPen, () => newNote()], ['Upload resource', FileUp, () => void uploadAnywhere()]] as const).map(([l, I, run]) => <li key={l}><Button variant="ghost" icon={I} onClick={run}>{l}</Button></li>)}
+        {([['Add assignment', CalendarPlus, newAssignment], ['Add task', ListPlus, newTask], ['Add appointment', CalendarClock, () => newAppointment()], ['Create note', NotebookPen, () => newNote()], ['Upload resource', FileUp, () => void uploadAnywhere()]] as const).map(([l, I, run]) => <li key={l}><Button variant="ghost" icon={I} onClick={run}>{l}</Button></li>)}
       </ul>}
     </div>
   );
@@ -129,7 +131,8 @@ export function Home({ leaving }: { leaving?: boolean }) {
   const locked = !useShell((s) => s.unlocked);
   const empty = useData((s) => !Object.keys(s.items).length && !Object.keys(s.notes).length && !Object.keys(s.resources).length);
   const d = useHomeData();
-  const setup = !welcomed && empty;
+  const again = useSession((s) => s.home.welcome) && !empty;
+  const setup = again || (!welcomed && empty);
   const examples = useData(hasSample);
   useEffect(() => { if (!leaving) setTitle(null); }, [leaving]);
   return (
@@ -141,7 +144,7 @@ export function Home({ leaving }: { leaving?: boolean }) {
       </header>
       <main className={cx('home-main', locked && 'locked')}>
         <Hero locked={locked} />
-        {!locked && (setup ? <Welcome /> : <div className="home-side">{examples && <p className="example-strip"><span>You’re looking at an example semester.</span><button type="button" className="link-btn" onClick={() => void removeExamples()}>Remove examples</button></p>}<div className="widgets">{rows(widgets.filter((w) => w.on).map((w) => w.id)).map((w) => <div key={w.id} className={cx('w-slot', w.full && 'wide')}><Widget id={w.id} d={d} /></div>)}</div></div>)}
+        {!locked && (setup ? <Welcome again={again} /> : <div className="home-side">{examples && <p className="example-strip"><span>You’re looking at an example semester.</span><button type="button" className="link-btn" onClick={() => void removeExamples()}>Remove examples</button></p>}<div className="widgets">{rows(widgets.filter((w) => w.on).map((w) => w.id)).map((w) => <div key={w.id} className={cx('w-slot', w.full && 'wide')}><Widget id={w.id} d={d} /></div>)}</div></div>)}
       </main>
       <PinDialog />
     </div>

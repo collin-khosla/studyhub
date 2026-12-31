@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -5,8 +6,18 @@ import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
+import { adminApi } from './server/vite-admin.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+/** Which code this is, from the commit alone, so building the same commit twice gives the same files. */
+const git = (...args: string[]) => { try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+const build = {
+  commit: (process.env.VERCEL_GIT_COMMIT_SHA ?? git('rev-parse', 'HEAD')).slice(0, 7) || null,
+  date: git('log', '-1', '--format=%cI') || null,
+  /** Built from files that weren't committed yet. */
+  changed: !process.env.VERCEL && git('status', '--porcelain') !== '',
+};
 
 /**
  * Built pages may only run their own scripts and only talk to their own address, so even a bug
@@ -28,14 +39,26 @@ const contentSecurity = (): Plugin => ({
   },
 });
 
+/** Tells the script that runs before first paint which look this site was published with, so a first visit doesn't flash another one. */
+const siteDefaults = (): Plugin => ({
+  name: 'studyhub-site-defaults',
+  transformIndexHtml: {
+    order: 'pre',
+    handler: (html) => html.replace('/* site-defaults */ {}', JSON.stringify(JSON.parse(readFileSync(new URL('./src/config/site-defaults.json', import.meta.url), 'utf8'))).replaceAll('<', '\\u003c')),
+  },
+});
+
 export default defineConfig({
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), __BUILD__: JSON.stringify(build) },
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: { target: 'es2022', chunkSizeWarningLimit: 700 },
-  test: { environment: 'node', include: ['src/**/*.test.ts'] },
+  // Stylesheets are read as text by the theme tests. Without this they come out empty.
+  test: { environment: 'node', css: true, include: ['src/**/*.test.ts', 'server/**/*.test.ts'] },
   plugins: [
     react(),
+    siteDefaults(),
     contentSecurity(),
+    adminApi(),
     VitePWA({
       // The person decides when to reload, so an update never interrupts writing.
       registerType: 'prompt',
@@ -69,6 +92,8 @@ export default defineConfig({
         globIgnores: ['**/*{cyrillic,greek,vietnamese}*.woff2'],
         importScripts: ['sw-notify.js'],
         navigateFallback: 'index.html',
+        // Answers from the server are never replaced by the page, and never kept.
+        navigateFallbackDenylist: [/\/api\//],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {

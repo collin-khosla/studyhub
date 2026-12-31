@@ -45,6 +45,40 @@ export const cached = async (page: Page) => {
 /** Waits until every write has reached IndexedDB. */
 export const settle = (page: Page) => page.waitForTimeout(350);
 
+/** Turns the stored data back into what an earlier version wrote: without the fields it didn't have, and with its data version. */
+export const rewind = async (page: Page, version: number, without: Record<string, string[]>) => {
+  const was = await page.evaluate(({ version, without }) => new Promise<unknown>((done, fail) => {
+    const open = indexedDB.open('studyhub');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction([...Object.keys(without), 'meta'], 'readwrite');
+      let before: unknown;
+      for (const [table, fields] of Object.entries(without)) {
+        const store = tx.objectStore(table), all = store.getAll();
+        all.onsuccess = () => { for (const r of all.result as Record<string, unknown>[]) { for (const f of fields) delete r[f]; store.put(r); } };
+      }
+      const meta = tx.objectStore('meta'), v = meta.get('dataVersion');
+      v.onsuccess = () => { before = v.result; meta.put(version, 'dataVersion'); };
+      tx.oncomplete = () => { db.close(); done(before); };
+      tx.onerror = () => fail(tx.error);
+    };
+  }), { version, without });
+  // If this isn't the current version, nothing was rewound and the test would prove nothing.
+  expect(was).toBe(3);
+};
+/** Opens the Creator console and signs in. Each test counts as its own address, so wrong guesses in one can't lock out another. */
+export const PASSWORD = process.env.STUDYHUB_ADMIN_PASSWORD!;
+export const openConsole = async (page: Page, password = PASSWORD) => {
+  await page.setExtraHTTPHeaders({ 'x-real-ip': `test-${Math.random().toString(36).slice(2)}` });
+  await settings(page, /^Creator & Admin Console/);
+  await page.getByLabel('Administrator password').fill(password);
+  await page.getByRole('button', { name: 'Unlock' }).click();
+};
+export const panel = async (page: Page, name: string) => {
+  await page.getByRole('navigation', { name: 'Console' }).getByRole('button', { name, exact: true }).click();
+  await expect(page.getByRole('region', { name, exact: true })).toBeVisible();
+};
+
 export const PDF = Buffer.from(`%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj

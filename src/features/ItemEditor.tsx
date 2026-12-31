@@ -1,24 +1,27 @@
-import { Link2, ListChecks, MapPin, Paperclip, Plus, StickyNote, Tag, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { addDays, diffDays, weekday } from '@/core/dates';
+import { CalendarX2, Link2, ListChecks, MapPin, Paperclip, Plus, StickyNote, Tag, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { addDays, diffDays, fmtTime, weekday } from '@/core/dates';
 import { newId } from '@/core/id';
-import { prefs } from '@/core/preferences';
-import { MAX_LOCATION, safeUrl } from '@/core/schema';
+import { prefs, usePrefs } from '@/core/preferences';
+import { MAX_LOCATION, safeUrl, TYPE } from '@/core/schema';
 import { createSaved } from '@/core/services/records';
+import type { Occurrence } from '@/core/services/recurrence';
+import { fmtReminder, REMINDERS } from '@/core/services/reminders';
+import { clashes, endAfter, fmtLength, lengthOf, LENGTHS } from '@/core/services/schedule';
 import { useNow } from '@/core/state/now';
-import { get } from '@/core/store';
-import type { ISODate, Item, LinkRef, Recurrence, Step } from '@/core/types';
+import { get, useData, useItems } from '@/core/store';
+import type { ISODate, Item, LinkRef, Recurrence, Reminder, Step, TimeHM } from '@/core/types';
 import { editItem, showOnCalendar, useShell, type EditorTarget } from '@/shell/shellStore';
 import { Button, Checkbox, confirm, cx, DateField, Dialog, Field, IconButton, Input, Segmented, Select, SizePicker, SubjectSelect, TagInput, Textarea, TimeField, toast, TypeSelect } from '@/ui';
 import { AttachmentList } from './Attachments';
 import { deleteItem, isScheduled, isTaskType, saveItem } from './itemActions';
 import { pickRecord } from './picker';
 
-type Draft = Pick<Item, 'typeId' | 'title' | 'description' | 'notes' | 'subjectId' | 'start' | 'end' | 'startTime' | 'endTime' | 'location' | 'size' | 'priority' | 'steps' | 'links' | 'resourceIds' | 'tags' | 'repeat'>;
+type Draft = Pick<Item, 'typeId' | 'title' | 'description' | 'notes' | 'subjectId' | 'start' | 'end' | 'startTime' | 'endTime' | 'location' | 'reminder' | 'size' | 'priority' | 'steps' | 'links' | 'resourceIds' | 'tags' | 'repeat'>;
 
 const initial = ({ id, occurrence, draft }: EditorTarget): Draft => {
   const base: Draft = {
-    typeId: prefs().calendar.defaultType, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '',
+    typeId: prefs().calendar.defaultType, title: '', description: '', notes: '', subjectId: null, start: null, end: null, startTime: null, endTime: null, location: '', reminder: 'default',
     size: prefs().todo.defaultSize, priority: 'auto', steps: [], links: [], resourceIds: [], tags: [], repeat: null,
   };
   const item = get('items', id);
@@ -84,6 +87,31 @@ function RepeatField({ rule, anchor, onChange }: { rule: Recurrence | null; anch
   );
 }
 
+/** How long something lasts. A length that isn't on the list, because the end time was typed, is shown as it is. */
+export function LengthField({ value, onChange, label = 'Length' }: { value: number | null; onChange: (minutes: number | null) => void; label?: string }) {
+  const list = value && !LENGTHS.includes(value) ? [...LENGTHS, value].sort((a, b) => a - b) : LENGTHS;
+  return <Field label={label}>{(id) => <Select id={id} value={value ? String(value) : null} none="No end time" options={list.map((m) => ({ value: String(m), label: fmtLength(m) }))} onChange={(v) => onChange(v ? Number(v) : null)} />}</Field>;
+}
+
+export function ReminderField({ value, onChange }: { value: Reminder; onChange: (r: Reminder) => void }) {
+  const { lead, system } = usePrefs((p) => p.notifications);
+  const list = typeof value === 'number' && !REMINDERS.includes(value) ? [...REMINDERS, value].sort((a, b) => a - b) : REMINDERS;
+  return (
+    <Field label="Reminder" hint={value === 'off' || system ? undefined : 'Shows in the bell. For an alert outside this tab, turn on notifications in Settings.'}>{(id, d) => (
+      <div aria-describedby={d}><Select id={id} value={String(value)} onChange={(v) => v && onChange(v === 'default' || v === 'off' ? v : Number(v))}
+        options={[{ value: 'default', label: `Usual (${fmtReminder(lead).toLowerCase()})` }, { value: 'off', label: 'No reminder' }, ...list.map((m) => ({ value: String(m), label: fmtReminder(m) }))]} /></div>
+    )}</Field>
+  );
+}
+
+/** Says what else is on at that time. Only a note, because overlapping is sometimes the plan. */
+export function ClashNote({ found }: { found: Occurrence[] }) {
+  const mode = usePrefs((p) => p.calendar.timeFormat);
+  if (!found.length) return null;
+  const [{ item }] = found;
+  return <p className="clash"><CalendarX2 size={16} aria-hidden /><span>Overlaps with “{item.title}” at {fmtTime(item.startTime!, mode)}{found.length > 1 && ` and ${found.length - 1} more`}.</span></p>;
+}
+
 function StepsField({ steps, onChange }: { steps: Step[]; onChange: (s: Step[]) => void }) {
   const [text, setText] = useState('');
   const add = () => { if (text.trim()) onChange([...steps, { id: newId(), text: text.trim(), done: false }]); setText(''); };
@@ -146,12 +174,18 @@ function Form({ target, close, cancel, onType, dirty }: { target: EditorTarget; 
   const dateError = d.start && d.end && d.start > d.end
     ? (scheduled ? 'It ends before it starts.' : 'The assigned date is after the due date.')
     : scheduled && tried && !d.end ? 'Choose a date.' : null;
-  const timeError = scheduled && d.startTime && d.endTime && (d.start ?? d.end) === d.end && d.endTime <= d.startTime ? 'The end time is before the start time.' : null;
+  const timeError = scheduled && d.startTime && d.endTime && (d.start ?? d.end) === d.end && d.endTime <= d.startTime ? 'The end time is before the start time. If it runs past midnight, set Ends to the next day.' : null;
+  const length = scheduled ? lengthOf(d) : null;
+  const items = useItems(), types = useData((s) => s.itemTypes);
+  const { start: from, end: to, startTime, endTime } = d;
+  const found = useMemo(() => (scheduled && !timeError ? clashes(items, types, { start: from, end: to, startTime, endTime }, target.id) : []), [scheduled, timeError, items, types, from, to, startTime, endTime, target.id]);
 
   const setType = (typeId: string) => {
     const next = isScheduled(typeId);
     // A task's clock time is when it is due; an event's is when it starts.
     const size = d.size ?? prefs().todo.defaultSize;
+    const day = d.start ?? d.end;
+    if (typeId === TYPE.appointment && day && !d.endTime && d.startTime) return patch({ typeId, size, ...endAfter(day, d.startTime, prefs().calendar.appointmentLength) });
     if (!next && scheduled) patch({ typeId, size, startTime: null, endTime: d.startTime ?? d.endTime });
     else if (next && !scheduled) patch({ typeId, size, startTime: d.endTime, endTime: null, end: d.end ?? today, start: d.end ?? today });
     else patch({ typeId, size });
@@ -160,6 +194,18 @@ function Form({ target, close, cancel, onType, dirty }: { target: EditorTarget; 
     if (!scheduled || !start) return patch({ start });
     const from = d.start ?? d.end;
     patch({ start, end: from && d.end ? addDays(start, Math.max(0, diffDays(from, d.end))) : start });
+  };
+  /** Moving the start moves the end with it, so the length stays what it was. */
+  const setStartTime = (t: TimeHM | null) => {
+    const day = d.start ?? d.end;
+    if (!t || !day) return patch({ startTime: t, ...(!t && { endTime: null }) });
+    const keep = length ?? (d.typeId === TYPE.appointment && !d.endTime ? prefs().calendar.appointmentLength : null);
+    patch({ startTime: t, ...(keep && { start: day, ...endAfter(day, t, keep) }) });
+  };
+  const setLength = (minutes: number | null) => {
+    const day = d.start ?? d.end;
+    if (!day || !d.startTime) return;
+    patch(minutes ? { start: day, ...endAfter(day, d.startTime, minutes) } : { endTime: null, end: day });
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -196,7 +242,7 @@ function Form({ target, close, cancel, onType, dirty }: { target: EditorTarget; 
             <>
               <div className="pair">
                 <Field label="Starts" error={d.end ? null : dateError}>{(id) => <DateField id={id} label="Starts" clearable={false} value={d.start ?? d.end} onChange={setStart} />}</Field>
-                <Field label="From">{(id) => <TimeField id={id} value={d.startTime} placeholder="All day" onChange={(startTime) => patch({ startTime, ...(!startTime && { endTime: null }) })} />}</Field>
+                <Field label="From">{(id) => <TimeField id={id} value={d.startTime} placeholder="All day" onChange={setStartTime} />}</Field>
               </div>
               <div className="pair">
                 <Field label="Ends" error={d.end ? dateError : null}>{(id) => <DateField id={id} label="Ends" clearable={false} value={d.end} onChange={(end) => patch({ end, start: d.start ?? d.end ?? end })} />}</Field>
@@ -210,11 +256,13 @@ function Form({ target, close, cancel, onType, dirty }: { target: EditorTarget; 
               <div className="field"><span className="field-label">Priority</span><Segmented fill label="Priority" value={d.priority} onChange={(priority) => patch({ priority })} options={[{ value: 'auto', label: 'Auto' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} /></div>
             </>
           )}
+          {scheduled && d.startTime && (<><LengthField value={length} onChange={setLength} /><ReminderField value={d.reminder} onChange={(reminder) => patch({ reminder })} /></>)}
           <RepeatField rule={d.repeat} anchor={d.start ?? d.end} onChange={(repeat) => patch({ repeat })} />
         </div>
+        <div role="status"><ClashNote found={found} /></div>
         {/* Exams happen somewhere too. A task keeps the field only if it already has a place. */}
         {(scheduled || d.location) && <Field label="Location">{(id) => <div className="with-icon"><MapPin size={16} aria-hidden /><Input id={id} value={d.location} maxLength={MAX_LOCATION} placeholder="Add a location, venue, building, or room..." onChange={(e) => patch({ location: e.target.value })} />{d.location && <IconButton small icon={X} label="Remove location" onClick={() => patch({ location: '' })} />}</div>}</Field>}
-        <Field label="Description">{(id) => <Textarea id={id} rows={3} value={d.description} placeholder="Instructions, page numbers, rubric…" onChange={(e) => patch({ description: e.target.value })} />}</Field>
+        <Field label="Description">{(id) => <Textarea id={id} rows={3} value={d.description} placeholder={scheduled ? 'What to bring, who to ask for, how to get there…' : 'Instructions, page numbers, rubric…'} onChange={(e) => patch({ description: e.target.value })} />}</Field>
         {extras.has('steps') && <StepsField steps={d.steps} onChange={(steps) => patch({ steps })} />}
         {extras.has('links') && <LinksField links={d.links} onChange={(links) => patch({ links })} />}
         {extras.has('files') && (

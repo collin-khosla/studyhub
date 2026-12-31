@@ -1,4 +1,4 @@
-import { Monitor, Moon, Pin, PinOff, Sun } from 'lucide-react';
+import { Monitor, Moon, Pin, PinOff, RotateCcw, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { APP_IDS, setPref, usePrefs, type Preferences } from '@/core/preferences';
 import { EFFORT, LEAD_DAYS, SIZE_LABEL } from '@/core/services/priority';
@@ -6,6 +6,8 @@ import { makePin, pinSupported, validPin } from '@/core/services/pin';
 import { setSession } from '@/core/state/session';
 import { useTypes } from '@/core/store';
 import type { Size } from '@/core/types';
+import { familyOf, modesOf } from '@/core/themes';
+import { restoreThemeDefaults, ThemeGallery } from '@/features/ThemeGallery';
 import { WIDGETS } from '@/home/widgets';
 import { APPS } from '@/shell/apps';
 import { togglePin } from '@/shell/Dock';
@@ -17,19 +19,12 @@ import { Group, Row, Switch } from './Row';
 const set = setPref;
 const opts = <T extends string>(o: Record<T, string>) => (Object.keys(o) as T[]).map((value) => ({ value, label: o[value] }));
 
-export function Appearance() {
+/** Type, spacing and motion. Also shown in the Creator console, as the same settings. */
+export function Reading() {
   const a = usePrefs((p) => p.appearance);
   const put = (patch: Partial<Preferences['appearance']>) => set('appearance', patch);
-  const themes = [['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]] as const;
   return (
     <>
-      <Group title="Theme">
-        <div className="themes" role="radiogroup" aria-label="Theme">{themes.map(([v, l, I]) => (
-          <button key={v} type="button" role="radio" aria-checked={a.theme === v} onClick={() => put({ theme: v })}><span className={cx('theme-art', v)} aria-hidden><i /><i /><i /></span><span><I size={15} aria-hidden />{l}</span></button>
-        ))}</div>
-        <Row label="Accent color" hint="Used for buttons, selection and focus" stack><ColorPicker label="Accent color" value={a.accent} onChange={(accent) => put({ accent })} /></Row>
-        <Row label="Desk pattern" hint="The background behind your apps"><Segmented label="Desk pattern" value={a.backdrop} onChange={(backdrop) => put({ backdrop })} options={opts({ plain: 'Plain', grid: 'Graph', dots: 'Dots', ruled: 'Ruled' })} /></Row>
-      </Group>
       <Group title="Text and spacing">
         <Row label="Interface font" hint="Atkinson and Lexend are designed to be easier to read"><Select label="Interface font" value={a.font} onChange={(font) => font && put({ font })} options={opts({ schibsted: 'Schibsted Grotesk', atkinson: 'Atkinson Hyperlegible', lexend: 'Lexend', system: 'System font' })} /></Row>
         <Row label="Notes font"><Segmented label="Notes font" value={a.noteFont} onChange={(noteFont) => put({ noteFont })} options={opts({ sans: 'Same as interface', serif: 'Serif', mono: 'Mono' })} /></Row>
@@ -37,6 +32,29 @@ export function Appearance() {
         <Row label="Density" hint="How much fits on screen"><Segmented label="Density" value={a.density} onChange={(density) => put({ density })} options={opts({ compact: 'Compact', cozy: 'Cozy', roomy: 'Roomy' })} /></Row>
       </Group>
       <Group title="Motion"><Row label="Animations" hint="Reduced keeps every feature and drops the movement"><Segmented label="Animations" value={a.motion} onChange={(motion) => put({ motion })} options={opts({ system: 'Match system', full: 'Full', reduced: 'Reduced' })} /></Row></Group>
+    </>
+  );
+}
+
+export function Appearance() {
+  const a = usePrefs((p) => p.appearance);
+  const put = (patch: Partial<Preferences['appearance']>) => set('appearance', patch);
+  const family = familyOf(a.family);
+  const own = a.accentMode === 'theme';
+  return (
+    <>
+      <Group title="Theme" about="A theme changes the whole workspace at once. Preview one to walk around in it first; nothing is kept until you say so.">
+        <ThemeGallery />
+        {modesOf(a.family).length > 1 && <Row label="Light or dark" hint="System follows your device, including any schedule it has"><Segmented label="Light or dark" value={a.theme} onChange={(theme) => put({ theme })} options={[{ value: 'light', label: 'Light', icon: Sun }, { value: 'dark', label: 'Dark', icon: Moon }, { value: 'system', label: 'System', icon: Monitor }]} /></Row>}
+        <Row label="Contrast" hint="High makes text, edges and focus stronger in any theme"><Segmented label="Contrast" value={a.contrast} onChange={(contrast) => put({ contrast })} options={opts({ system: 'Match system', standard: 'Standard', high: 'High' })} /></Row>
+        <Row label="Accent color" hint={own ? `Used for buttons, selection and focus. This one comes with ${family.name}.` : 'Used for buttons, selection and focus. Yours stays when you change themes.'} stack>
+          <ColorPicker label="Accent color" value={own ? family.accent : a.accent} onChange={(accent) => put({ accent, accentMode: 'custom' })} />
+          {!own && <button type="button" className="link-btn" onClick={() => put({ accentMode: 'theme' })}>Use the theme’s own accent</button>}
+        </Row>
+        <Row label="Desk pattern" hint="The background behind your apps"><Segmented label="Desk pattern" value={a.backdrop} onChange={(backdrop) => put({ backdrop })} options={opts({ plain: 'Plain', grid: 'Graph', dots: 'Dots', ruled: 'Ruled' })} /></Row>
+        <div className="set-actions"><Button size="sm" icon={RotateCcw} onClick={() => restoreThemeDefaults()}>Reset theme</Button></div>
+      </Group>
+      <Reading />
     </>
   );
 }
@@ -195,7 +213,7 @@ export function Alerts() {
       </Group>
       <Group title="Reminders">
         <Switch label="System notifications" hint={!supported ? 'This browser doesn’t offer them.' : blocked ? 'Blocked by the browser. Allow notifications for this site in the browser’s settings first.' : 'For events and timed deadlines coming up, and finished focus sessions. They only work while StudyHub is open.'} disabled={!supported} checked={n.system && Notification.permission === 'granted'} onChange={(v) => void ask(v)} />
-        <Row label="Remind me" hint="About events that have a start time and work due at a set time"><Select label="Remind me" value={String(n.lead)} onChange={(v) => v && set('notifications', { lead: Number(v) })} options={around([0, 5, 10, 15, 30, 60], n.lead)} /></Row>
+        <Row label="Remind me" hint="About events and appointments that have a start time, and work due at a set time. Any one of them can have its own reminder instead."><Select label="Remind me" value={String(n.lead)} onChange={(v) => v && set('notifications', { lead: Number(v) })} options={around([0, 5, 10, 15, 30, 60], n.lead)} /></Row>
         <Switch label="Remind me to back up" hint="About once a month" checked={n.backup} onChange={(backup) => set('notifications', { backup })} />
       </Group>
     </>
@@ -206,10 +224,10 @@ export function About() {
   const { offlineReady, canInstall, install, installed } = usePwa();
   return (
     <>
-      <div className="about-mark"><Wordmark size={42} /><p className="muted">Version {__APP_VERSION__}</p></div>
+      <div className="about-mark"><Wordmark size={42} /><p className="muted">Version {__APP_VERSION__}{__BUILD__.commit && ` (${__BUILD__.commit})`}</p></div>
       <Group title="Install"><Row label={installed ? 'Installed' : 'Use StudyHub as an app'} hint={installed ? 'You’re using the installed app.' : canInstall ? 'Opens in its own window, without browser tabs.' : 'In Safari on a Mac, choose File, then Add to Dock. On iPhone or iPad, use Share, then Add to Home Screen. In Chrome or Edge, look for Install in the address bar. Firefox on a computer can’t install it.'}>{canInstall && <Button size="sm" variant="primary" onClick={() => void install()}>Install</Button>}</Row>
         <Row label="Offline use" hint={offlineReady ? 'Ready. Every app, note and stored file works without a connection. Web links still need one.' : 'Gets ready after the first visit to the published app. It isn’t active in development.'}><span className={cx('chip', offlineReady && 'good')}>{offlineReady ? 'Ready' : 'Not ready'}</span></Row></Group>
-      <Group title="Privacy"><div className="set-prose"><p>Everything you create is stored in this browser, on this device. StudyHub has no account, no server, no ads and no tracking, and it never uploads your work.</p><p>That also means clearing this site’s data in your browser deletes it. Export a backup from Data and backup now and then, and before changing computers.</p></div></Group>
+      <Group title="Privacy"><div className="set-prose"><p>Everything you create is stored in this browser, on this device. StudyHub has no accounts, no ads and no tracking, and it never uploads your work.</p><p>One small thing does run on a server: it checks the password for the Creator & Admin Console. It never sees your assignments, notes or files, and nothing else here uses it.</p><p>That also means clearing this site’s data in your browser deletes it. Export a backup from Data and backup now and then, and before changing computers.</p></div></Group>
       <Group title="Not here yet"><div className="set-prose"><p><strong>Exam Line</strong>, an exam planner, is still being built and can’t be opened. <strong>Accounts and sync between devices</strong> aren’t available. To move to another device, export a backup and import it there.</p></div></Group>
     </>
   );

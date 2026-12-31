@@ -1,5 +1,4 @@
-/* Two materials, designed separately: Paper (light) is ballpoint and highlighter on
-   cool paper; Board (dark) is chalk on slate. Components only ever use these names. */
+/* Components only ever use these names. The first part is the same in every theme. */
 :root {
   --font-ui: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
   --font-note: var(--font-ui);
@@ -29,7 +28,12 @@
   --dur-1: 130ms;
   --dur-2: 220ms;
   --dur-3: 520ms;
+}
 
+/* Two materials, designed separately: Paper (light) is ballpoint and highlighter on
+   cool paper; Board (dark) is chalk on slate. Every other family in themes.css starts from
+   these two. The attribute also works on part of a page, which is how theme previews are drawn. */
+:root, [data-theme='light'] {
   --desk: #e3e8e6;
   --desk-line: #d3dbd8;
   --sheet: #fcfdfc;
@@ -39,12 +43,17 @@
   --press: rgb(23 32 29 / 9%);
   --line: #e0e6e3;
   --line-strong: #c4cdc9;
-  --ctl-line: #8b9792;
+  --ctl-line: #889490;
   --ink: #17201d;
   --ink-2: #46524d;
   --ink-3: #64706b;
   --mark: #ffe66b;
   --on-mark: #17201d;
+  /* The swipe behind your name on Home, and the light that crosses the Hold button. */
+  --mark-wash: var(--mark);
+  --sheen: rgb(255 255 255 / 28%);
+  --gold: #bf8000;
+  --workload: #c98a1b;
   --alert: #b3281a;
   --alert-soft: #fbe9e6;
   --warn: #8a5300;
@@ -66,7 +75,7 @@
   color-scheme: light;
 }
 
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   --desk: #0e1412;
   --desk-line: #1b2421;
   --sheet: #18211e;
@@ -82,6 +91,9 @@
   --ink-3: #92a09a;
   --mark: #e7cf55;
   --on-mark: #171a0c;
+  --mark-wash: rgb(231 207 85 / 42%);
+  --gold: #e3b04a;
+  --workload: #dba33f;
   --alert: #ff9d8f;
   --alert-soft: #3a201c;
   --warn: #f1c06a;
@@ -93,6 +105,7 @@
   --shadow-2: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -6px rgb(0 0 0 / 45%);
   --shadow-3: 0 0 0 1px rgb(226 240 233 / 7%), 0 28px 70px -12px rgb(0 0 0 / 75%);
 
+  --accent-raw: #2f55d4;
   --accent: oklch(from var(--accent-raw) 0.77 calc(c * 0.72) h);
   --accent-hover: oklch(from var(--accent-raw) 0.83 calc(c * 0.62) h);
   --accent-ink: oklch(from var(--accent-raw) 0.83 calc(c * 0.6) h);

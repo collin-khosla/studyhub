@@ -10,16 +10,28 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <style>
-      html { background: #e3e8e6; }
-      html[data-theme='dark'] { background: #0f1513; }
+      html { background: var(--boot, #e3e8e6); }
     </style>
     <script>
-      // Resolve the theme before first paint so dark mode never flashes white.
-      try {
-        var t = (JSON.parse(localStorage.getItem('studyhub.prefs') || '{}').appearance || {}).theme || 'system';
-        var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      } catch (e) { document.documentElement.dataset.theme = 'light'; }
+      // Resolve the theme before first paint, so nothing flashes in the wrong color. Mirrors core/themes.ts.
+      (function () {
+        var root = document.documentElement, scheme = 'light', family = 'paper';
+        var desks = { paper: ['#e3e8e6', '#0e1412'], midnight: ['#040409', '#040409'], ocean: ['#d6e7f0', '#05131d'], forest: ['#dde8db', '#09140c'], lavender: ['#e6e1f0', '#130e1c'], rose: ['#f0dfe1', '#1a0d10'] };
+        try {
+          var space = new URLSearchParams(location.search).has('sandbox') ? 'studyhub-sandbox.' : 'studyhub.';
+          var read = function (k) { return JSON.parse(localStorage.getItem(space + k) || '{}') || {}; };
+          var look = read('prefs').appearance || {}, usual = Object.assign(/* site-defaults */ {}, read('defaults'));
+          var pick = look.family || (look.theme ? 'paper' : usual['appearance.family']);
+          if (Object.prototype.hasOwnProperty.call(desks, pick)) family = pick;
+          var mode = look.theme || usual['appearance.theme'] || 'system';
+          var contrast = look.contrast || usual['appearance.contrast'] || 'system';
+          if (family === 'midnight' || mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) scheme = 'dark';
+          if (contrast === 'high' || (contrast === 'system' && matchMedia('(prefers-contrast: more)').matches)) root.dataset.contrast = 'high';
+        } catch (e) { /* Paper, until the app has loaded. */ }
+        root.dataset.theme = scheme;
+        root.dataset.family = family;
+        root.style.setProperty('--boot', desks[family][scheme === 'dark' ? 1 : 0]);
+      })();
     </script>
   </head>
   <body>

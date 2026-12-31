@@ -24,6 +24,8 @@ export interface BaseRecord {
 
 export type Size = 'S' | 'M' | 'L';
 export type PriorityOverride = 'auto' | 'high' | 'medium' | 'low';
+/** How long before something starts to say so: the time chosen in Settings, never, or this many minutes. */
+export type Reminder = 'default' | 'off' | number;
 
 export interface LinkRef { id: ID; label: string; url: string }
 export interface Step { id: ID; text: string; done: boolean }
@@ -50,6 +52,7 @@ export interface Item extends BaseRecord {
   endTime: TimeHM | null;
   /** Where it happens, in the person's own words. Empty when there is nowhere to name. Never sent anywhere. */
   location: string;
+  reminder: Reminder;
   size: Size | null;
   priority: PriorityOverride;
   completedAt: number | null;
@@ -68,6 +71,8 @@ export interface Item extends BaseRecord {
 export interface ItemType extends BaseRecord {
   name: string;
   color: string;
+  /** One of TYPE_ICONS, so a type can be told apart without its color. */
+  icon: string;
   /** Tasks can be completed and appear in To-Do. Events only appear in Calendar. */
   tracksCompletion: boolean;
   /** Leaves To-Do by itself once the date passes, e.g. exams. */

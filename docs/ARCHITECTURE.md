@@ -9,6 +9,9 @@ src/features  Interface shared between apps: item editor, uploads, previews, lin
 src/shell     Dock, top bar, panes, search, notifications, installing and updates.
 src/home      The home screen and its widgets.
 src/apps      One folder per app, each loaded when first opened.
+src/config    Defaults this site is published with.
+api           The one server function: signing in to the console.
+server        The same function inside the local development and preview servers.
 ```
 
 Lint rules stop anything outside `src/core/storage` from importing the database library.
@@ -18,6 +21,10 @@ Lint rules stop anything outside `src/core/storage` from importing the database 
 Calendar and To-Do read the same `items` table. An item appears in To-Do when its type has `tracksCompletion`. There is no copy to keep in step, so completing a task in one app completes it everywhere.
 
 A location is a plain `location` string on the item, cleaned by `cleanLocation` in `core/schema.ts`. Nothing looks it up.
+
+An appointment is an item too. Its type has the id `type-appointment`, a fixed color and an icon, and doesn't track completion. Everything about time that isn't in the record, such as length, overlaps and running past midnight, is worked out in `core/services/schedule.ts`. Reminder timing is in `core/services/reminders.ts`.
+
+Dates and times are stored as written, `2027-03-09` and `14:30`, with no time zone. They mean the clock on the wall. Reminders count real minutes to that moment, so the hours that daylight saving adds or removes are right.
 
 Priority, notifications, insights and recent activity are worked out from records when needed. None of them are stored.
 
@@ -52,6 +59,26 @@ Everything read from a backup goes through `normalizeSnapshot`, which drops dama
 
 A backup is a `.zip` read and written by `core/services/zip.ts`. An export is read back and compared before the person is told it worked.
 
+| Data version | Added |
+| --- | --- |
+| 1 | StudyHub 1.0 |
+| 2 | `Item.location` |
+| 3 | `Item.reminder` and `ItemType.icon`, and the appointment type if someone's data lacks it |
+
+`core/services/integrity.ts` reads everything back and reports damage without changing anything. Repairs only cut links to records that don't exist.
+
+**The test environment.** Opening the app with `?sandbox` uses another database and other storage names. Every name comes from `storageKey` in `core/env.ts`. Don't write one by hand, or the test environment would share it with real work.
+
+## Preferences and defaults
+
+Preferences are in localStorage. Four layers decide a value, and later ones win: `DEFAULTS` in the code, `src/config/site-defaults.json`, defaults set in the console for this browser, and what the person chose. Preferences are written down on the first visit, so later changes to defaults never restyle a workspace that is in use. `DEFAULTABLE` lists what can have a default.
+
+## Themes
+
+Every color is a CSS variable. `tokens.css` holds Paper and Board and everything derived, `themes.css` holds the other families and high contrast. Three attributes on `<html>` select them: `data-family`, `data-theme` and `data-contrast`. A script in `index.html` sets them before the first paint.
+
+To add a theme: add it to `FAMILY_IDS`, `FAMILIES` and `DESKS` in `core/themes.ts`, copy a block in `themes.css`, and add its first color to `index.html`. A unit test compares the three places. The console's contrast check, which also runs in `e2e/admin.spec.ts`, measures every text, edge and subject color. Never write a color in a component's stylesheet.
+
 ## Adding an app
 
 1. Create `src/apps/yourapp/YourApp.tsx` with a default export.
@@ -69,11 +96,14 @@ Use `Dialog`, `confirm` and `pickOne` from `src/ui`. Radix returns focus only to
 - The build adds a content security policy to the page (`contentSecurity` in `vite.config.ts`). Only the app's own scripts run, and it can only connect to its own address. The development server has no policy.
 - Uploaded files are never run. Text and web pages are shown as plain text, SVG only as an image, and a PDF is opened only if its contents really are a PDF. Links must be `http`, `https` or `mailto`.
 - Notes are stored as a document tree, not HTML, and go through `cleanDoc` when they are loaded.
+- `api/admin.ts` checks the console's password and holds no data. What it does and doesn't protect is in [CONSOLE.md](CONSOLE.md).
+- `vercel.json` adds headers against framing, content sniffing and leaking addresses.
+- Error messages are cleaned by `scrub` before they are kept, and the diagnostic report is built from a list of allowed fields. Add to that list with care.
 - The PIN hides the screen. It is not a security boundary, and the interface must not suggest otherwise.
 
 ## Adding sync later
 
-Nothing syncs today. The groundwork is there:
+Nothing syncs today, and the console's password is not an account. The groundwork is there:
 
 - Every record has a stable id, `createdAt`, `updatedAt` and `rev`.
 - Deleting sets `deletedAt` before anything is purged, so a deletion can be sent to another device.

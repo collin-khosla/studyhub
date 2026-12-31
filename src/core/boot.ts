@@ -1,6 +1,7 @@
 import { mergeBackup } from './services/backup';
 import { recoverDrafts } from './services/drafts';
 import { emptyTrash } from './services/records';
+import { noteError } from './state/errors';
 import { StorageError } from './storage/adapter';
 import { IndexedDbAdapter } from './storage/indexeddb';
 import { MemoryAdapter } from './storage/memory';
@@ -27,6 +28,7 @@ export async function openStorage(): Promise<Recovered | null> {
   } catch (e) {
     const problem = asError(e);
     console.warn('Storage could not be opened:', problem.reason, problem.cause);
+    noteError('storage', problem);
     if (problem.reason === 'blocked') await runTemporarily(problem);
     else useStorage.setState({ status: 'failed', problem });
     return null;

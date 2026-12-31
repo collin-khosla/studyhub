@@ -1,6 +1,7 @@
 import { ArrowLeftRight, X } from 'lucide-react';
 import { Component, Suspense, useEffect, useRef, type ErrorInfo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePrefs, type AppId } from '@/core/preferences';
+import { noteError } from '@/core/state/errors';
 import { saveAll } from '@/core/store';
 import { Button, cx, IconButton, Spinner, tone, appColor } from '@/ui';
 import { APPS, preloadApps } from './apps';
@@ -13,7 +14,7 @@ import { TopBar } from './TopBar';
 class AppBoundary extends Component<{ name: string; children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
-  componentDidCatch(error: Error, info: ErrorInfo) { console.error(`${this.props.name} crashed`, error, info.componentStack); }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error(`${this.props.name} crashed`, error, info.componentStack); noteError('app', error); }
   render() {
     if (!this.state.error) return this.props.children;
     // Part of the app failed to download, usually because a new version was published or the connection dropped.

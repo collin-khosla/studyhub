@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { SPACE } from './env';
 import { DATA_VERSION, emptySnapshot, migrate, normalizeSnapshot, repairReferences, starterSnapshot } from './schema';
 import { StorageError, toStorageError, type StorageAdapter } from './storage/adapter';
 import { TABLES, type ID, type Op, type Snapshot, type TableName, type Tables } from './types';
@@ -169,7 +170,7 @@ export async function initStore(a: StorageAdapter) {
   channel = null;
   if (a.kind === 'indexeddb' && typeof BroadcastChannel !== 'undefined' && typeof window !== 'undefined') {
     // Other open tabs receive the same change sets, so they never show stale data.
-    channel = new BroadcastChannel('studyhub');
+    channel = new BroadcastChannel(SPACE);
     channel.onmessage = (e: MessageEvent<{ type: 'ops'; ops: Op[] } | { type: 'reload' }>) => {
       if (e.data.type === 'ops') return receive(e.data.ops);
       window.dispatchEvent(new Event('studyhub:replaced'));

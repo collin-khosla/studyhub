@@ -1,4 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
+import { SPACE } from '../env';
 import { DATA_VERSION, emptySnapshot } from '../schema';
 import { TABLES, type ID, type Op, type Snapshot, type TableName } from '../types';
 import { nameOf, StorageError, toStorageError, type StorageAdapter } from './adapter';
@@ -22,7 +23,7 @@ const partKey = (id: ID, n: number) => `${id}/${n}`;
 const partsOf = (id: ID) => IDBKeyRange.bound(`${id}/`, `${id}/\uffff`);
 const pack = async (blob: Blob): Promise<StoredFile> => ({ type: blob.type, data: await blob.arrayBuffer() });
 /** Held while pieces are being written, so another tab doesn't take them for leftovers. */
-const LOCK = 'studyhub-files';
+const LOCK = `${SPACE}-files`;
 const whileStoring = <T>(work: () => Promise<T>): Promise<T> => (globalThis.navigator?.locks ? (navigator.locks.request(LOCK, { mode: 'shared' }, work) as Promise<T>) : work());
 
 /** "Saved" should survive a power cut, so ask for data to reach the disk before a write counts as done. */
@@ -43,7 +44,7 @@ export class IndexedDbAdapter implements StorageAdapter {
   private db: IDBPDatabase | null = null;
   private opening: Promise<IDBPDatabase> | null = null;
 
-  constructor(private readonly name = 'studyhub') {}
+  constructor(private readonly name: string = SPACE) {}
 
   async open() { await this.connect(); }
 

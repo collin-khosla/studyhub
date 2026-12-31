@@ -13,5 +13,5 @@
     "strict": true,
     "noUnusedLocals": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "e2e"]
+  "include": ["vite.config.ts", "playwright.config.ts", "e2e", "api", "server"]
 }

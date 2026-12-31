@@ -13,13 +13,13 @@ import { layoutRow } from '@/apps/calendar/layout';
 import { useColor } from '@/apps/calendar/model';
 import { openApp, openNote, openResource, openTask, showItem } from '@/shell/shellStore';
 import { useTicking } from '@/shell/TopBar';
-import { Checkbox, cx, Digits, Dot, IconButton, tone } from '@/ui';
+import { Checkbox, cx, Digits, Dot, IconButton, tone, TypeGlyph } from '@/ui';
 
 export const WIDGETS: Record<WidgetId, { name: string; about: string; wide?: boolean }> = {
   today: { name: 'Today', about: 'What’s due now, with overdue work first' },
   progress: { name: 'This week', about: 'How much of the week’s work is done' },
   fortnight: { name: 'Next two weeks', about: 'Every deadline on one line of time', wide: true },
-  next: { name: 'Next event', about: 'The next thing on your calendar' },
+  next: { name: 'Next event', about: 'The next events, exams and appointments' },
   focus: { name: 'Focus timer', about: 'Start a session without opening the app' },
   recent: { name: 'Recent activity', about: 'Jump back into what you touched last' },
   notes: { name: 'Pinned notes', about: 'Pinned first, then recently edited' },
@@ -120,12 +120,13 @@ function Next({ d }: { d: HomeData }) {
   const color = useColor();
   const mode = usePrefs((p) => p.calendar.timeFormat);
   const subjects = useSubjectMap();
-  const [first, second] = d.events;
+  const types = useData((s) => s.itemTypes);
+  const [first, ...then] = d.events.slice(0, 3);
   const place = first?.item.location || subjects[first?.item.subjectId ?? '']?.room;
   return (
     <Card id="next">
-      {first ? <><button type="button" className="w-event tone" style={tone(color(first.item))} onClick={() => showItem(first.item.id, first.date)}><strong>{first.item.title}</strong><span>{eventWhen(first, d.now, mode)}</span>{place && <span className="w-place"><MapPin size={13} aria-hidden /><span className="truncate">{place}</span></span>}</button>
-        {second && <p className="w-note">Then {second.item.title}, {eventWhen(second, d.now, mode).replace(/^(Today|Tomorrow|In)/, (m) => m.toLowerCase())}</p>}</> : <p className="w-empty">No events in the next two weeks.</p>}
+      {first ? <><button type="button" className="w-event tone" style={tone(color(first.item))} onClick={() => showItem(first.item.id, first.date)}><strong><TypeGlyph type={types[first.item.typeId]} size={16} plain />{first.item.title}</strong><span>{eventWhen(first, d.now, mode)}</span>{place && <span className="w-place"><MapPin size={13} aria-hidden /><span className="truncate">{place}</span></span>}</button>
+        {!!then.length && <ul className="w-list w-then">{then.map((o) => <li key={o.key} className="tone" style={tone(color(o.item))}><button type="button" onClick={() => showItem(o.item.id, o.date)}><TypeGlyph type={types[o.item.typeId]} plain /><span className="truncate">{o.item.title}</span></button><small>{eventWhen(o, d.now, mode)}</small></li>)}</ul>}</> : <p className="w-empty">No events in the next two weeks.</p>}
     </Card>
   );
 }

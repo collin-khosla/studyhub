@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { cached, enter, go, home, settings, settle } from './helpers';
+import { cached, enter, go, home, rewind, settings, settle } from './helpers';
 
 const PLACE = 'Irvine Public Library, Room 4';
 const calendar = (page: Page) => page.getByRole('region', { name: 'Calendar', exact: true });
@@ -179,22 +179,7 @@ test('events made before locations existed still open, and can be given one', as
   // Rewinds one stored event to what version 1 wrote: no location field, and the older data version.
   await page.getByRole('button', { name: 'Explore with example data' }).click();
   await settle(page);
-  await page.evaluate(() => new Promise<void>((done, fail) => {
-    const open = indexedDB.open('studyhub');
-    open.onerror = () => fail(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const tx = db.transaction(['items', 'meta'], 'readwrite');
-      const items = tx.objectStore('items');
-      const all = items.getAll();
-      all.onsuccess = () => { for (const i of all.result as Record<string, unknown>[]) { delete i.location; items.put(i); } };
-      const meta = tx.objectStore('meta');
-      const keys = meta.getAllKeys();
-      keys.onsuccess = () => { for (const k of keys.result) { const v = meta.get(k); v.onsuccess = () => { if (v.result === 2) meta.put(1, meta.keyPath ? undefined : k); }; } };
-      tx.oncomplete = () => { db.close(); done(); };
-      tx.onerror = () => fail(tx.error);
-    };
-  }));
+  await rewind(page, 1, { items: ['location', 'reminder'], itemTypes: ['icon'] });
   await page.reload();
   await page.getByRole('button', { name: /Enter StudyHub/ }).click();
   await expect(page.locator('.home')).toHaveCount(0);

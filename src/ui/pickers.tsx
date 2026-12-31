@@ -4,6 +4,7 @@ import { normalizeTag, PALETTE } from '@/core/schema';
 import { tagCounts } from '@/core/services/records';
 import { useData, useRecord, useSubjects, useTypes } from '@/core/store';
 import { cx, Select, tone } from './controls';
+import { TypeGlyph } from './typeIcons';
 
 export const Dot = ({ color }: { color: string | null | undefined }) => <span className="dot tone" style={tone(color)} aria-hidden />;
 
@@ -17,7 +18,7 @@ export const SubjectSelect = ({ value, onChange, id, label }: { value: string | 
 };
 export const TypeSelect = ({ value, onChange, id, label }: { value: string; onChange: (v: string) => void; id?: string; label?: string }) => {
   const types = useTypes();
-  return <Select id={id} label={label} value={value} onChange={(v) => v && onChange(v)} options={types.map((t) => ({ value: t.id, label: t.name, node: <Dot color={t.color} /> }))} />;
+  return <Select id={id} label={label} value={value} onChange={(v) => v && onChange(v)} options={types.map((t) => ({ value: t.id, label: t.name, node: <TypeGlyph type={t} /> }))} />;
 };
 
 export function TagInput({ value, onChange, id, label, placeholder = 'Add a tag' }: { value: string[]; onChange: (t: string[]) => void; id?: string; /** Needed when there is no visible field label. */ label?: string; placeholder?: string }) {

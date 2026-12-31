@@ -1,7 +1,7 @@
 {
   "name": "studyhub",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "A local-first academic workspace: calendar, tasks, course archive and notes on one shared data layer.",
   "type": "module",
   "scripts": {

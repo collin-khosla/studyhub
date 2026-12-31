@@ -1,3 +1,4 @@
+import { storageKey } from '../env';
 import { commit, useData } from '../store';
 import type { ID, RichDoc } from '../types';
 import { build, saveNote } from './records';
@@ -7,7 +8,7 @@ import { build, saveNote } from './records';
  * unsaved writing is parked there every second and picked up the next time StudyHub opens.
  */
 export interface Draft { title: string; content: RichDoc; text: string; at: number; /** Fingerprint of the saved note this was typed on top of. */ base: string }
-const PREFIX = 'studyhub.draft.';
+const PREFIX = storageKey('draft.');
 
 /** A quick fingerprint (cyrb53). Only used to tell whether two versions are the same. */
 export const fingerprint = (title: string, content: RichDoc | null): string => {
@@ -28,7 +29,7 @@ const read = (id: ID): Draft | null => {
 };
 
 /** Held while a note is being edited, so another tab that opens meanwhile leaves its draft alone. */
-export const editingLock = (id: ID) => `studyhub.editing.${id}`;
+export const editingLock = (id: ID) => storageKey(`editing.${id}`);
 const beingEdited = async (): Promise<Set<string>> => {
   try { return new Set((await navigator.locks.query()).held?.map((l) => l.name ?? '')); } catch { return new Set(); }
 };

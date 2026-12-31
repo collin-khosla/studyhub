@@ -20,6 +20,8 @@ export interface Backup {
   snapshot: Snapshot;
   prefs: Preferences;
   blobs: Map<ID, Blob>;
+  /** What the file says about itself. */
+  about: { format: number; dataVersion: number; size: number; files: number };
   /** Records that were damaged and left out. */
   dropped: number;
   /** Files listed in the backup but missing from it. */
@@ -92,6 +94,7 @@ export async function readBackup(file: Blob): Promise<Backup> {
   const prefs = index.has('preferences.json') ? await json('preferences.json').catch(() => null) : null;
   return {
     exportedAt: Number.isNaN(Date.parse(manifest.exportedAt ?? '')) ? '' : manifest.exportedAt!,
+    about: { format: manifest.format ?? 1, dataVersion: manifest.dataVersion ?? 1, size: file.size, files: blobs.size },
     snapshot, prefs: withoutPin(parsePreferences(prefs)), blobs, dropped: normal.dropped, missingFiles, damagedFiles,
   };
 }

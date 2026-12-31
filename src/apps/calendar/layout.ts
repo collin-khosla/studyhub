@@ -1,5 +1,6 @@
 import { diffDays, toMinutes } from '@/core/dates';
 import type { Occurrence } from '@/core/services/recurrence';
+import { ASSUMED, isOvernight } from '@/core/services/schedule';
 import type { ISODate } from '@/core/types';
 
 export interface Segment { occ: Occurrence; col: number; span: number; lane: number; startsHere: boolean; endsHere: boolean }
@@ -29,22 +30,31 @@ export const hiddenPerDay = (segs: Segment[], days: number, visible: number) =>
   Array.from({ length: days }, (_, d) => segs.filter((s) => s.lane >= visible && s.col <= d && d < s.col + s.span).length);
 
 export interface TimedBlock { occ: Occurrence; top: number; height: number; left: number; width: number }
-export const isTimed = (o: Occurrence) => !!o.item.startTime && o.start === o.end;
-export const minutesOf = (o: Occurrence): [number, number] => {
-  const from = toMinutes(o.item.startTime!);
-  const to = o.item.endTime ? toMinutes(o.item.endTime) : from + 60;
+/** Drawn among the hours, rather than in the all-day row. */
+export const isTimed = (o: Occurrence) => !!o.item.startTime && (o.start === o.end || isOvernight(o));
+/** Whether any of it is in that day's column. Something that ends exactly at midnight has nothing left for the next day. */
+export const inColumn = (o: Occurrence, day: ISODate) => isTimed(o) && (o.start === day || (o.end === day && o.item.endTime !== '00:00'));
+/** From and to within one day. Something that runs past midnight has a part on each of its days. */
+export const minutesOf = (o: Occurrence, day = o.start): [number, number] => {
+  const over = isOvernight(o);
+  const from = over && day !== o.start ? 0 : toMinutes(o.item.startTime!);
+  const to = over && day === o.start ? 1440 : o.item.endTime ? toMinutes(o.item.endTime) : from + ASSUMED;
   return [from, Math.min(1440, Math.max(to, from + 20))];
 };
 
-/** Places timed items in one day column. Overlapping items share the width evenly. */
-export function layoutDay(occs: Occurrence[]): TimedBlock[] {
-  const rows = occs.map((occ) => { const [from, to] = minutesOf(occ); return { occ, from, to, col: 0 }; }).sort((a, b) => a.from - b.from || b.to - a.to);
+/** Places timed items in one day column. Items that overlap sit side by side, each as wide as its neighbors allow. */
+export function layoutDay(occs: Occurrence[], day?: ISODate): TimedBlock[] {
+  const rows = occs.map((occ) => { const [from, to] = minutesOf(occ, day); return { occ, from, to, col: 0 }; }).sort((a, b) => a.from - b.from || b.to - a.to);
   const out: TimedBlock[] = [];
   let group: typeof rows = [];
   let groupEnd = -1;
   const flush = () => {
     const cols = Math.max(0, ...group.map((g) => g.col)) + 1;
-    for (const g of group) out.push({ occ: g.occ, top: g.from / 1440, height: (g.to - g.from) / 1440, left: g.col / cols, width: 1 / cols });
+    for (const g of group) {
+      // Takes any columns to its right that nothing else is using at that time.
+      const next = Math.min(cols, ...group.filter((x) => x.col > g.col && x.from < g.to && g.from < x.to).map((x) => x.col));
+      out.push({ occ: g.occ, top: g.from / 1440, height: (g.to - g.from) / 1440, left: g.col / cols, width: (next - g.col) / cols });
+    }
     group = [];
   };
   for (const r of rows) {

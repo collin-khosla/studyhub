@@ -119,8 +119,8 @@ describe('the database', () => {
     await initStore(db);
     const kept = create('items', { title: 'From 1.0', typeId: TYPE.event, end: '2026-12-31' });
     await flush();
-    // Put it back exactly as version 1.0 stored it: no location, data version 1.
-    const { location: _, ...old } = get('items', kept.id)!;
+    // Put it back exactly as version 1.0 stored it: no location, no reminder, data version 1.
+    const { location: _, reminder: __, ...old } = get('items', kept.id)!;
     const raw = (db as unknown as { db: { transaction: (s: string[], m: string) => { objectStore: (n: string) => { put: (v: unknown, k?: string) => void }; done: Promise<void> } } }).db;
     const tx = raw.transaction(['items', 'meta'], 'readwrite');
     tx.objectStore('items').put(old);
@@ -129,10 +129,10 @@ describe('the database', () => {
     db.close();
 
     await initStore(db);
-    expect(get('items', kept.id)).toEqual({ ...old, location: '' });
+    expect(get('items', kept.id)).toEqual({ ...old, location: '', reminder: 'default' });
     const disk = await db.loadAll();
-    expect(disk.version).toBe(2);
-    expect(disk.snapshot.items[0]).toEqual({ ...old, location: '' });
+    expect(disk.version).toBe(3);
+    expect(disk.snapshot.items[0]).toEqual({ ...old, location: '', reminder: 'default' });
   });
   it('refuses data from a newer version instead of stripping it', async () => {
     const db = fresh();

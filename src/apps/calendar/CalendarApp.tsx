@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PanelLeft, Plus } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, PanelLeft, Plus } from 'lucide-react';
 import { Popover as RPopover } from 'radix-ui';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { addDays, addMonths, fmt, fmtTime, monthOf, startOfMonth, startOfWeek } from '@/core/dates';
@@ -6,14 +6,16 @@ import { prefs, setPref, usePrefs } from '@/core/preferences';
 import { MAX_LOCATION, TYPE } from '@/core/schema';
 import { createSaved } from '@/core/services/records';
 import { expand, occurrencesOf, type Occurrence } from '@/core/services/recurrence';
+import { clashes, endAfter, lengthOf } from '@/core/services/schedule';
 import { useNow } from '@/core/state/now';
 import { setSession, useSession } from '@/core/state/session';
-import { get, useSubjects, useTypes } from '@/core/store';
-import type { ISODate } from '@/core/types';
+import { get, useData, useItems, useSubjects, useTypes } from '@/core/store';
+import type { ISODate, ItemType } from '@/core/types';
 import { ItemDetails } from '@/features/ItemDetails';
+import { ClashNote, LengthField } from '@/features/ItemEditor';
 import { isScheduled, isTaskType, newItem } from '@/features/itemActions';
 import { useShell } from '@/shell/shellStore';
-import { Button, cx, Dialog, Dot, IconButton, Input, MiniMonth, SearchField, Segmented, toast, Toggle, TypeSelect } from '@/ui';
+import { Button, cx, Dialog, Dot, Field, IconButton, Input, MiniMonth, Popover, SearchField, Segmented, TimeField, toast, Toggle, TypeGlyph, TypeSelect } from '@/ui';
 import { Agenda, SearchResults } from './Agenda';
 import { MonthView } from './MonthView';
 import { useSize, useVisibleItems, type CalendarActions, type Slot } from './model';
@@ -35,21 +37,31 @@ function QuickCreate({ slot, close }: { slot: Slot; close: () => void }) {
   const [title, setTitle] = useState('');
   const [typeId, setTypeId] = useState(slot.startTime ? TYPE.event : prefs().calendar.defaultType);
   const [location, setLocation] = useState('');
+  const [time, setTime] = useState(slot.startTime ?? null);
+  const [length, setLength] = useState(() => lengthOf({ start: slot.start, end: slot.end, startTime: slot.startTime ?? null, endTime: slot.endTime ?? null }));
+  const items = useItems(), types = useData((s) => s.itemTypes);
   const mode = usePrefs((p) => p.calendar.timeFormat);
   const task = isTaskType(typeId);
   const placed = isScheduled(typeId);
   const day = (d: ISODate) => fmt(d, { weekday: 'short', month: 'short', day: 'numeric' });
-  const draft = {
-    title: title.trim(), typeId, end: slot.end, start: slot.start === slot.end && task ? null : slot.start, size: task ? prefs().todo.defaultSize : null,
-    startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, location: placed ? location : '',
-  };
+  const oneDay = slot.start === slot.end;
+  // Appointments have a time and a length. Anything else keeps whatever was swept out on the grid.
+  const usual = typeId === TYPE.appointment ? prefs().calendar.appointmentLength : null;
+  const lasts = length ?? usual;
+  const timed = placed && oneDay
+    ? { start: slot.start, startTime: time, ...(time && lasts ? endAfter(slot.start, time, lasts) : { end: slot.end, endTime: null }) }
+    : { start: oneDay && task ? null : slot.start, end: slot.end, startTime: slot.startTime ?? null, endTime: slot.endTime ?? null };
+  const draft = { title: title.trim(), typeId, ...timed, size: task ? prefs().todo.defaultSize : null, location: placed ? location : '' };
+  const found = placed ? clashes(items, types, timed) : [];
   const add = async () => { if (draft.title && (await createSaved('items', draft))) { close(); toast(`Added “${draft.title}”`); } };
   return (
     <form className="quick-create" onSubmit={(e) => { e.preventDefault(); void add(); }}>
       <Input autoFocus value={title} aria-label="Title" placeholder={task ? 'What’s due?' : 'What’s happening?'} onChange={(e) => setTitle(e.target.value)} />
       <TypeSelect label="Type" value={typeId} onChange={setTypeId} />
+      {placed && oneDay && <div className="pair"><Field label="Time">{(id) => <TimeField id={id} value={time} placeholder="All day" onChange={setTime} />}</Field>{time && <LengthField value={lasts} onChange={setLength} />}</div>}
       {placed && <Input value={location} aria-label="Location" placeholder="Location (optional)" maxLength={MAX_LOCATION} onChange={(e) => setLocation(e.target.value)} />}
-      <p className="muted num">{slot.start === slot.end ? `${task && !slot.startTime ? 'Due ' : ''}${day(slot.end)}` : `${day(slot.start)} to ${day(slot.end)}`}{slot.startTime && `, ${fmtTime(slot.startTime, mode)} to ${fmtTime(slot.endTime!, mode)}`}</p>
+      <p className="muted num">{oneDay ? `${task && !timed.startTime ? 'Due ' : ''}${day(slot.start)}` : `${day(slot.start)} to ${day(slot.end)}`}{timed.startTime && `, ${fmtTime(timed.startTime, mode)}${timed.endTime ? ` to ${fmtTime(timed.endTime, mode)}` : ''}`}</p>
+      <ClashNote found={found} />
       <div><Button variant="ghost" onClick={() => { close(); newItem(draft); }}>More options</Button><Button variant="primary" type="submit" disabled={!draft.title}>Add</Button></div>
     </form>
   );
@@ -64,16 +76,23 @@ function Side({ date, onDate, query, setQuery }: { date: ISODate; onDate: (d: IS
   const [month, setMonth] = useState(date);
   const busy = useMemo(() => new Set(expand(items, addDays(startOfMonth(month), -7), addDays(startOfMonth(month), 42)).map((o) => o.end)), [items, month]);
   const flip = (id: string) => setSession('calendar', { hidden: hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id] });
-  const row = (id: string, name: string, color: string | null) => (
-    <li key={id}><button type="button" role="switch" aria-checked={!hidden.includes(id)} className="filter-row" onClick={() => flip(id)}><Dot color={color} /><span className="truncate">{name}</span></button></li>
+  /** Shows one and hides the rest of its list. A second press brings the others back. */
+  const only = (id: string, list: string[]) => {
+    const others = list.filter((x) => x !== id), alone = !hidden.includes(id) && others.every((x) => hidden.includes(x));
+    setSession('calendar', { hidden: [...hidden.filter((h) => !list.includes(h)), ...(alone ? [] : others)] });
+  };
+  const row = (id: string, name: string, list: string[], color: string | null, type?: ItemType) => (
+    <li key={id} className="filter-line"><button type="button" role="switch" aria-checked={!hidden.includes(id)} className="filter-row" onClick={() => flip(id)}>{type ? <TypeGlyph type={type} /> : <Dot color={color} />}<span className="truncate">{name}</span></button>
+      <button type="button" className="only" aria-label={`Only show ${name}`} onClick={() => only(id, list)}>Only</button></li>
   );
+  const subjectIds = [...subjects.map((s) => s.id), 'none'], typeIds = types.map((t) => t.id);
   return (
     <aside className="cal-side" aria-label="Calendar filters">
       <SearchField label="Search calendar" value={query} onChange={setQuery} />
       <MiniMonth value={date} onSelect={onDate} busy={busy} onMonth={setMonth} />
       <section><header><h2>Subjects</h2>{!!hidden.length && <button type="button" className="link-btn" onClick={() => setSession('calendar', { hidden: [] })}>Show all</button>}</header>
-        <ul>{subjects.map((s) => row(s.id, s.name, s.color))}{row('none', 'No subject', null)}</ul></section>
-      <section><header><h2>Types</h2></header><ul>{types.map((t) => row(t.id, t.name, t.color))}</ul></section>
+        <ul>{subjects.map((s) => row(s.id, s.name, subjectIds, s.color))}{row('none', 'No subject', subjectIds, null)}</ul></section>
+      <section><header><h2>Types</h2></header><ul>{types.map((t) => row(t.id, t.name, typeIds, t.color, t))}</ul></section>
       <label className="side-toggle"><span>Show completed</span><Toggle checked={showDone} onChange={(v) => setPref('calendar', { showDone: v })} label="Show completed" /></label>
     </aside>
   );
@@ -87,6 +106,8 @@ export default function CalendarApp() {
   const view: View = session.view ?? fallback;
   const date = session.date ?? today;
   const [query, setQuery] = useState('');
+  const [picking, setPicking] = useState(false);
+  const known = useData((s) => session.hidden.filter((id) => id === 'none' || s.subjects[id]?.deletedAt === null || s.itemTypes[id]?.deletedAt === null).length);
   const [host, size] = useSize<HTMLDivElement>();
   const narrow = size.width > 0 && size.width < 640;
   const roomy = size.width >= 940;
@@ -159,8 +180,14 @@ export default function CalendarApp() {
       <div className="cal-main">
         <header className="app-head">
           <IconButton icon={PanelLeft} label={side ? 'Hide filters' : 'Show filters'} aria-expanded={side} onClick={() => (roomy ? setSession('calendar', { side: !side }) : setSideOpen(!side))} />
-          <h1 aria-live="polite">{query ? 'Search results' : title}</h1>
+          <h1 aria-live="polite">{query ? 'Search results' : (
+            <Popover open={picking} onOpenChange={setPicking} className="date-pop" label="Go to a date" trigger={<button type="button" className="title-btn" title="Go to a date">{title}<ChevronDown size={17} aria-hidden /></button>}>
+              <MiniMonth value={date} onSelect={(d) => { go(d); setPicking(false); }} />
+              <div className="date-quick"><Button size="sm" onClick={() => { go(today); setPicking(false); }}>Today</Button><Button size="sm" onClick={() => go(addMonths(date, -12))}>A year back</Button><Button size="sm" onClick={() => go(addMonths(date, 12))}>A year on</Button></div>
+            </Popover>
+          )}</h1>
           <div className="cal-nav"><IconButton icon={ChevronLeft} label="Previous" keys="←" onClick={() => step(-1)} /><Button size="sm" onClick={() => go(today)}>Today</Button><IconButton icon={ChevronRight} label="Next" keys="→" onClick={() => step(1)} /></div>
+          {known > 0 && <span className="cal-hidden">{known} hidden <button type="button" className="link-btn" onClick={() => setSession('calendar', { hidden: [] })}>Show all</button></span>}
           <Segmented label="Calendar view" value={view} onChange={setView} options={[{ value: 'month', label: 'Month' }, { value: 'week', label: narrow ? '3 days' : 'Week' }, { value: 'day', label: 'Day' }, { value: 'agenda', label: 'Agenda' }]} />
           <IconButton icon={Plus} label="Add to calendar" className="cal-add" onClick={() => newItem({ typeId: prefs().calendar.defaultType, end: date < today ? today : date })} />
         </header>
